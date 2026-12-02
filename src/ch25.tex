@@ -1,0 +1,441 @@
+\chapter{Interpretability III: Circuits in LLMs}\label{ch:25}
+
+\begin{BFoverview}
+This lecture by Tanmoy Chakraborty is about \textbf{circuits}: small subgraphs of a network that implement a particular behaviour. The running example is how GPT-2 completes ``When Mary and John went to the store, John gave a drink to \_\_\_'' with ``Mary''. The lecture sets out a three-stage workflow: pick a behaviour, task, data set and metric; choose the granularity of nodes; then patch and prune iteratively. It defines what makes a good circuit (\textbf{faithful}, \textbf{complete} and \textbf{minimal}) and the metrics for measuring a patching effect. It then covers \textbf{automatic circuit discovery} (ACDC) and \textbf{path patching}, which isolates a single sender-to-receiver path. These tools recover the indirect-object-identification circuit layer by layer: name-mover heads, S-inhibition heads, duplicate-token and induction heads, and previous-token heads. The lecture ends with a test of how much of the behaviour a hypothesised circuit explains.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Describe the indirect object identification (IOI) task and the head types that solve it.
+\item Follow the three-stage workflow for finding circuits and match standard tasks to metrics.
+\item State and test faithfulness, completeness and minimality.
+\item Compute probability, normalised logit-difference and KL patching effects.
+\item Explain ACDC and the difference between node patching and path patching.
+\item Walk through the four forward passes of path patching.
+\item Reconstruct the IOI circuit in GPT-2 small and evaluate a path hypothesis with AUE and ATE.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{From Paths to Circuits}
+This is the third lecture on interpretability, and it goes deeper into circuits: their properties, and the different types of attention heads found in LLMs and how they function. It is the most involved lecture of the module.
+
+\section{Recap: Residual Streams}
+The previous lecture (Chapter~\ref{ch:24}) viewed the transformer as a set of residual streams. Each token moves through its own stream, interrupted by attention and MLP blocks that add their outputs. For a pre-LN transformer block, $\mathbf{x}^{\mathrm{mid},l}=\mathbf{x}^{l-1}+\sum_h\mathrm{Attn}^{l,h}$ is the output after attention at layer $l$, and the MLP and its residual connection then give $\mathbf{x}^{l}$, the input to layer $l+1$.
+
+\section{Recap: Computational Paths}
+In a two-layer, attention-only transformer with heads $A$ and $B$ and unembedding $W_U$, the computation is $z=x(I+A)(I+B)W_U$, which expands into four paths: $xW_U$ (the direct path), $xAW_U$ and $xBW_U$ (single-head paths, the full OV circuits), and $xABW_U$ (through $A$, then $B$: the virtual attention head, or V-composition).
+
+\section{Q-, K- and V-Composition}
+An earlier head $A$ writes to the residual stream, and a later head $B$ reads that stream. $A$'s output can therefore feed $B$'s query (\textbf{Q-composition}: what $B$ looks for at the destination), its key (\textbf{K-composition}: which source positions are selected) or its value (\textbf{V-composition}: what information is copied from the source). For a pre-LN transformer, head $B$'s query is computed from the residual state as $\mathbf{q}_t=\mathrm{LN}(\mathbf{r}_t)W_Q$.
+
+\section{Queries, Keys and Values as Search}
+Recall the search-engine analogy. The \textbf{query} is what the user is looking for, the text typed into the search bar. The \textbf{key} is the content being searched, the document. The \textbf{value} is what gets copied out, the paragraph you are interested in, chosen through the query--key product. These roles are used below to explain what different heads do.
+
+\section{Pre-Layer Normalisation}
+The original transformer applies layer normalisation after attention and after the feed-forward block. Later work moved it \emph{before} attention (pre-LN). The residual-stream input $\mathbf{r}_t$ is normalised and then multiplied by the query matrix to give the query vector, as in the equation above.
+
+\section{A Circuit for Indirect Objects}
+A circuit is a subgraph of the model used to explain a particular behaviour. Take ``When Mary and John went to the store, John gave a drink to \_\_\_''. A human would reason: there are two named entities, Mary and John, and both could fill the blank; John is repeated, and he is the nearest name; so the answer is very likely Mary. Circuit analysis of GPT-2 showed that the model works through similar steps.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.82\linewidth]{FIGDIR/info_circuit.jpg}
+\caption[Finding a circuit]{\textbf{Finding a circuit}: specify the behaviour, choose the granularity, patch and prune, and check that the result is faithful, complete and minimal.}\label{fig:25-info}
+\end{figure}
+
+\section{Duplicate-Token and Name-Mover Heads}
+GPT-2 has attention heads that detect duplicate tokens: \textbf{duplicate-token heads}. Other heads copy a token from a source position to the destination. Here they copy ``Mary'', at the second token position, to the output. These are \textbf{name-mover heads}, and they sit in the top layers, where the answer is decided.
+
+\section{S-Inhibition Heads}
+Intermediate heads tell the name movers which name to prefer. These are \textbf{S-inhibition heads}, where S stands for \emph{subject}: the sentence has two subjects, John and Mary. S-inhibition heads lower the probability that John is the answer and raise that of Mary. Together the chain is: (1) duplicate-token heads detect the repeated subject, (2) S-inhibition heads reduce attention to John, (3) name-mover heads copy Mary to the output.
+
+\section{Finding Heads by Patching}
+These heads are found with \textbf{activation patching}, introduced in Chapter~\ref{ch:24}, applied to a language model, here GPT-2.
+
+\section{The IOI Task}
+Every such experiment starts from a task. This one is \textbf{indirect object identification} (IOI): Mary is the indirect object, the person John gives the drink to. The circuit was found in GPT-2 small by Wang et al.\ (2022), and the slide shows it as a graph of heads across layers.
+
+\section{Node Patching Recap}
+In the IOI circuit diagram, the nodes are heads at different layers. Heads can be attention heads or MLPs, depending on how the analysis is set up. Patching needs three forward passes. The first uses the clean prompt and stores all activations. The second uses a corrupted prompt, very different from the clean one, and stores its activations too. The third patches one chosen attention head in the corrupted pass with its clean value, and then checks the output. Patching can also go the other way: a corrupted activation into the clean pass.
+
+\section{Knockout}
+A related concept is \textbf{knockout}. Patching changes one activation and leaves all the others intact. Knockout is applied once several rounds of intervention have identified a candidate circuit: remove \emph{every other} component of the network, keep only the circuit, and look at the output.
+
+\section{Step 1: Behaviour, Task, Data and Metric}
+The workflow for finding circuits has three stages. \textbf{First}, start from an observed behaviour of the network that you want to explain, as with a hypothesis at the start of any experiment. Design a task that elicits it, create a data set, and choose a \textbf{metric} for measuring how well the model performs the task. So far the metric has been a probability or a logit difference. For example, compare the probability of ``Mary'' in the corrupted run with its probability in the patched run. A large difference means the patched activation is important. Probability is not always the right metric, as the standard tasks show (Table~\ref{tab:25-tasks}).
+
+\section{Benchmark Tasks}
+For \textbf{IOI}, use the logit difference between the two names in the corrupted, original and patched networks. In the \textbf{docstring} task, a Python function has several parameters documented in its docstring, one is missing, and the model must predict it, here \texttt{shape}. The metric is again a logit difference.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.18\linewidth}p{0.37\linewidth}p{0.17\linewidth}p{0.18\linewidth}@{}}
+\toprule
+\textbf{Task} & \textbf{Example prompt} & \textbf{Output} & \textbf{Metric}\\
+\midrule
+IOI & ``When John and Mary went to the store, Mary gave a bottle of milk to'' & ``\_John'' & Logit difference\\
+Docstring & \texttt{def f(self, files, obj, state, size, shape, option):} docstring with \texttt{:param} lines & ``\_shape'' & Logit difference\\
+Greater-Than & ``The war lasted from 1517 to 15'' & ``18'' or ``19'' or \dots\ ``99'' & Probability difference\\
+tracr-xproportion & \texttt{["a","x","b","x"]} & \texttt{[0, 0.5, 0.33, 0.5]} & Mean squared error\\
+tracr-reverse & \texttt{[0, 3, 2, 1]} & \texttt{[1, 2, 3, 0]} & Mean squared error\\
+Induction & ``Vernon \emph{Durs}ley and Petunia \emph{Durs}'' & ``ley'' & Negative log-probability\\
+\bottomrule
+\end{tabular}
+\caption{Tasks with known circuits and their metrics (Conmy et al., ``Towards Automated Circuit Discovery for Mechanistic Interpretability''; slide at \vlink{1070}{17:50}).}\label{tab:25-tasks}
+\end{table}
+
+\section{Greater-Than}
+In \textbf{greater-than}, ``The war lasted from 1517 to 15\_\_'' must end with a year after 1517: 18, 19 and so on, never 12. A logit difference between two tokens does not fit. Instead, use the probability difference between the valid tokens (18, 19, 20, \dots) and the invalid ones (16, 15, \dots), or a mean-squared-error style metric. The probability of 18 should exceed that of 12.
+
+\section{Tracr Tasks}
+The \textbf{tracr} tasks use small compiled transformers. In \texttt{xproportion}, for input \texttt{["a","x","b","x"]} the model must output \texttt{[0, 0.5, 0.33, 0.5]}, the running proportion of \texttt{x} tokens so far. In \texttt{reverse}, input \texttt{[0,3,2,1]} must become \texttt{[1,2,3,0]}. Both use mean squared error. Task and metric always go together.
+
+\section{Induction}
+The \textbf{induction} task: ``Vernon Dursley and Petunia Durs'' should be completed with ``ley''. The model must find the earlier occurrence of ``Durs'' in the prompt and copy the token that followed it. The heads that do this are \textbf{induction heads}. Like name movers they copy, but specifically the sub-token that followed an earlier match.
+
+\section{Step 2: Choosing the Granularity}
+\textbf{Second}, define the scope of the interpretation. Decide what the nodes of the circuit are: attention heads, MLPs, both, or individual neurons (single cells of an attention or MLP vector). To find the circuit for a behaviour, the model's internals must be represented as a computational directed acyclic graph. Current work chooses the level of abstraction depending on the level of detail the explanation needs. At a coarse level, the graph might represent interactions between attention heads and MLPs. At a more granular level it could include separate query, key and value activations, interactions between individual neurons, or a node for each token position.
+
+\section{Circuits Are DAGs}
+If you study only interactions between attention heads, you can drop MLPs from the graph. They still have to be computed, because attention at layer $l+1$ needs layer $l$'s MLP output, but the graph contains edges only between heads. The graph is always a DAG and never has a closed loop.
+
+\section{Step 3: Iterative Patching}
+\textbf{Third}, perform an extensive, iterative series of patching experiments to remove as many unnecessary components and connections as possible. What remains is the circuit responsible for the task.
+
+\section{Three Properties of a Circuit}
+How do we know the discovered circuit is the one we want? Three properties are checked: a circuit should be \textbf{faithful}, \textbf{complete} and \textbf{minimal} (Table~\ref{tab:25-props}).
+
+\section{Faithfulness}
+Let $M$ be the full network, $C\subseteq M$ the hypothesised circuit, $X$ inputs drawn from the task distribution, and $f$ the performance metric (for example the logit difference). Define $F(M)=\mathbb{E}_X[f(M(X))]$ and $F(C)=\mathbb{E}_X[f(C(X))]$. \textbf{Faithfulness} requires
+\begin{equation}
+|F(M)-F(C)|\approx 0 .\label{eq:25-faith}
+\end{equation}
+For example, the probability of the answer is 0.8 with the full network and about 0.79 with only the circuit: very close, so the circuit is faithful. A small difference shows that the circuit captures the main mechanism the full model uses to solve the task.
+
+\section{Redundant Circuits}
+There may be other circuits you have not found. If the network contains redundant sub-circuits, the one you found ($C_1$) can be faithful even though another ($C_2$) would also give high faithfulness. Your understanding is then incomplete. Faithfulness alone cannot reveal this.
+
+\section{Completeness}
+Instead of removing the whole circuit, remove a subset $K\subseteq C$, from both the circuit and the full model. Removing $K$ from $C$ will certainly hurt performance. If removing $K$ from $M$ hurts much less, then $M$ contains a redundant component that acts as a proxy for $K$ and takes over when $K$ is removed. A complete circuit degrades exactly as the model does under identical knockouts:
+\begin{equation}
+|F(M\setminus K)-F(C\setminus K)|\approx 0\qquad\text{for all }K\subseteq C .\label{eq:25-complete}
+\end{equation}
+If removing $K$ destroys the circuit's performance but the full model survives, the model is using hidden backup mechanisms outside $C$.
+
+\section{Minimality}
+The naive circuit that is both faithful and complete is the entire model, $C=M$, which defeats the purpose of interpretability. Hence the third criterion, \textbf{minimality} (note: minimal, not minimum). Here only $C$ matters, not $M$. For each candidate node $v\in C$ and subsets $K\subseteq C\setminus\{v\}$, removing $v$ must cause a measurable drop under at least one ablation condition:
+\begin{equation}
+\max_{K}\;|F(C\setminus(K\cup\{v\}))-F(C\setminus K)|\gg 0\qquad\text{for all }v\in C .\label{eq:25-minimal}
+\end{equation}
+If the drop is always near zero, $v$ is a ``free rider'' doing nothing useful, and it is pruned from $C$.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.16\linewidth}p{0.4\linewidth}p{0.34\linewidth}@{}}
+\toprule
+\textbf{Property} & \textbf{Criterion} & \textbf{Failure it catches}\\
+\midrule
+Faithful & $|F(M)-F(C)|\approx0$ & Circuit misses the main mechanism\\
+Complete & $|F(M\setminus K)-F(C\setminus K)|\approx0\ \forall K\subseteq C$ & Hidden backup circuits in $M$\\
+Minimal & $\max_K|F(C\setminus(K\cup\{v\}))-F(C\setminus K)|\gg0\ \forall v$ & Free-rider nodes in $C$\\
+\bottomrule
+\end{tabular}
+\caption{Evaluating a circuit (slides at \vlink{1290}{21:30}--\vlink{1470}{24:30}).}\label{tab:25-props}
+\end{table}
+
+\section{Clean, Corrupted, Patched}
+To recap the patching set-up: three forward passes. The clean pass, the corrupted pass (also called the \emph{counterfactual} pass) and the patched pass, in which a chosen head in the corrupted run is replaced by its clean activation. Then read the logit or another metric.
+
+\section{Patching Metrics: Probability}
+The probability and logit metrics so far are read at the last layer. To quantify the effect of a patch (Zhang and Nanda, ``Towards Best Practices of Activation Patching in Language Models''), write $cl$, $*$ and $pt$ for the clean, corrupted and patched runs. The \textbf{patching effect} is the gap in performance between the corrupted and patched runs under an evaluation metric. For a probability, with $r$ a target token such as ``Paris'',
+\begin{equation}
+\mathbb{P}_{pt}(r)-\mathbb{P}_{*}(r).
+\end{equation}
+A large difference means the patch is effective.
+
+\section{Logit Difference}
+The logit is the value before the softmax. The \textbf{logit difference} compares two candidate answers, for example ``Paris'' and ``Rome'', or ``John'' and ``Mary'':
+\begin{equation}
+\mathrm{LD}(r,r')=\mathrm{Logit}(r)-\mathrm{Logit}(r'),\qquad \text{effect}=\mathrm{LD}_{pt}(r,r')-\mathrm{LD}_{*}(r,r').
+\end{equation}
+In the corrupted run the difference in favour of the expected answer is low. A good patch raises it, so a larger effect means a better patch.
+
+\section{Normalised Logit Difference}
+The raw effect is unbounded. Its natural maximum is the clean run's logit difference, since the clean pass is the ground truth. Following Wang et al., normalise:
+\begin{equation}
+\frac{\mathrm{LD}_{pt}(r,r')-\mathrm{LD}_{*}(r,r')}{\mathrm{LD}_{cl}(r,r')-\mathrm{LD}_{*}(r,r')}\in[0,1]\ \text{(typically)},\label{eq:25-nld}
+\end{equation}
+where 1 means fully restored performance and 0 means corrupted-run performance.
+
+\section{KL Divergence}
+Instead of a single token, one can compare entire output distributions. Use the Kullback--Leibler divergence from the clean run's distribution:
+\begin{equation}
+D_{\mathrm{KL}}(P_{cl}\,\|\,P_{*})-D_{\mathrm{KL}}(P_{cl}\,\|\,P_{pt}).
+\end{equation}
+Table~\ref{tab:25-metrics} summarises the three metrics.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.22\linewidth}p{0.4\linewidth}p{0.28\linewidth}@{}}
+\toprule
+\textbf{Metric} & \textbf{Patching effect} & \textbf{Notes}\\
+\midrule
+Probability & $\mathbb{P}_{pt}(r)-\mathbb{P}_*(r)$ & One token\\
+Logit difference & $\dfrac{\mathrm{LD}_{pt}-\mathrm{LD}_*}{\mathrm{LD}_{cl}-\mathrm{LD}_*}$ & Two candidates; normalised to $[0,1]$\\
+KL divergence & $D_{\mathrm{KL}}(P_{cl}\|P_*)-D_{\mathrm{KL}}(P_{cl}\|P_{pt})$ & Whole distribution\\
+\bottomrule
+\end{tabular}
+\caption{Metrics for the patching effect (Zhang and Nanda; slide at \vlink{1800}{30:00}).}\label{tab:25-metrics}
+\end{table}
+
+\section{Automatic Circuit Discovery}
+Circuit discovery is exhaustive: every head has to be patched. \textbf{ACDC} (Automatic Circuit DisCovery, Conmy et al.) automates it (Figure~\ref{fig:25-acdc}). Given a computational graph $G$, a data set, corrupted data points and a threshold $\tau$, it starts from the full graph and sorts it in reverse topological order, so the output comes first. For each node $v$ and each parent $w$ it temporarily removes the edge $w\to v$. If the KL divergence to the full model rises by less than $\tau$,
+\begin{equation}
+D_{\mathrm{KL}}(G\,\|\,H_{\mathrm{new}})-D_{\mathrm{KL}}(G\,\|\,H)<\tau ,
+\end{equation}
+the edge is unimportant and is removed permanently. The algorithm returns the remaining subgraph $H\subseteq G$.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.82\linewidth]{FIGDIR/slide_2025.jpg}
+\caption[ACDC]{\textbf{ACDC}: (a) choose a computational graph, task and threshold $\tau$; (b) at each head, prune unimportant connections; (c) recurse until the full circuit is recovered (Conmy et al.). (Lecture slide at \vlink{2025}{33:45}.)}\label{fig:25-acdc}
+\end{figure}
+
+\section{Node Patching versus Path Patching}
+The patching discussed so far is \textbf{node patching}: a specific node, such as one attention head, is patched. Patching a head affects \emph{all} its downstream heads. Patching $B$ in Figure~\ref{fig:25-path} changes the paths $B\to A$, $B\to C$ and $B\to O$. To study only $B\to O$, we must patch that \emph{path}.
+
+\section{Virtual Connections}
+A circuit is not an ordinary layered graph with edges only between adjacent layers. An attention head at layer $l$ can connect to one at layer $l+2$ through a \emph{virtual} connection, via the residual stream and the heads and MLPs in between. Once the nodes are chosen, every possible path between them has to be considered. Simply ``cutting an edge'' is not enough, because the edge may not physically exist: there may be a virtual path from, say, the fifth head of layer 3 to the second head of layer 6.
+
+\section{ACDC in Practice}
+ACDC starts from the top, looks only at paths that actually exist, and keeps cutting edges that the activation-patching metric shows to be unimportant, measuring the effect each time.
+
+\section{The ACDC Circuit for IOI}
+Run on GPT-2 small, ACDC recovers a small circuit for IOI from the whole network. Read top to bottom, it contains the token embedding, the MLPs of layers 0, 1 and 2, then heads such as a3.h0 (layer 3, head 0) and a5.h5. There is an edge from a3.h0 to a5.h5 that does not exist in the real network, where a3 feeds a4, which feeds a5. Node and path patching showed that the layer-4 heads are not needed, so the edge is part of the \emph{effective} circuit. All heads recovered by ACDC were identified as part of the IOI circuit by Wang et al.
+
+\section{Path Patching}
+\textbf{Path patching} targets one path rather than one node, because patching a node affects every path through it. Suppose a sender head $h$ feeds heads $B$ and $C$, which both affect the logits. Patching $h$ changes both $h\to B\to$ logits and $h\to C\to$ logits. To study $h\to B$ alone, patch only $h$'s contribution to $B$ (Figure~\ref{fig:25-path}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\footnotesize,
+  hd/.style={draw=#1,fill=#1!12,rounded corners=2pt,minimum width=1.5cm,minimum height=0.6cm,align=center}]
+\node[hd=BFred] (h) at (0,0) {sender $h$};
+\node[hd=BFteal] (b) at (3,0.9) {head $B$\\\scriptsize receiver};
+\node[hd=BFgray] (c) at (3,-0.9) {head $C$};
+\node[hd=BFnavy] (o) at (6,0) {logits};
+\draw[-{Stealth},very thick,BFred] (h) -- node[above,sloped]{patched} (b);
+\draw[-{Stealth},BFgray,dashed] (h) -- node[below,sloped]{frozen} (c);
+\draw[-{Stealth},thick] (b) -- (o); \draw[-{Stealth},thick] (c) -- (o);
+\node[align=center,BFgray] at (3,-1.85) {\scriptsize Node patching of $h$ changes both $h\to B$ and $h\to C$;\\\scriptsize path patching changes only $h\to B$ (via $B$'s $Q$, $K$ or $V$ input).};
+\end{tikzpicture}
+\caption[Node versus path patching]{\textbf{Node versus path patching}: path patching isolates the contribution of a sender head to a chosen receiver (after the slide at \vlink{2185}{36:25}).}\label{fig:25-path}
+\end{figure}
+
+\section{Senders and Receivers}
+A path has a \textbf{sender} $h$ (the source node, say a5.h0) and a \textbf{receiver} $r$ (the destination, say a10.h2). In general there is a set $R$ of receivers, of which $r$ is one; for now assume one sender and one receiver. Other heads at intermediate layers are not of interest. The sender's effect reaches the receiver through residual connections and MLPs, but not through other attention heads.
+
+\section{Which Part of the Receiver?}
+The receiver is an attention head with query, key and value matrices, so the level of granularity matters again. The sender may affect the receiver's query (the pattern it looks for), its key (the content each token offers) or its value (what information is extracted), or all three. Path patching between two attention heads ignores all other attention heads, but still recomputes the MLPs and residual connections and measures their effect on the receiver.
+
+\section{Four Forward Passes}
+Path patching needs \textbf{four} forward passes (Figure~\ref{fig:25-pp}). The network diagram is the residual-stream view from Chapter~\ref{ch:24}: $x_{\mathrm{new}}$ is the corrupted (counterfactual) input and $x_{\mathrm{orig}}$ the original input. Resid is the residual stream; 0.0 and 0.1 are heads 0 and 1 of layer 0; MLP0 is layer 0's MLP; and so on up to the output.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_2530.jpg}
+\caption[The four forward passes of path patching]{\textbf{The four forward passes of path patching} for sender $h=0.1$ and receivers $R=\{2.0,3.1\}$: (A) counterfactual activation cache, (B) original cache, (C) restrict the path, (D) measure its effect on the output (Wang et al., 2022). (Lecture slide at \vlink{2530}{42:10}.)}\label{fig:25-pp}
+\end{figure}
+
+\section{Reading the Network Diagram}
+Pass A, in red, holds the activations of the corrupted pass. Pass B, in green, holds those of the original (clean) pass. The sender is 0.1, and there are two receivers, 2.0 and 3.1, so the question is the effect of the path from 0.1 to $\{2.0,3.1\}$.
+
+\section{Pass C}
+In pass C, start from the clean pass and patch only the sender 0.1 with its corrupted value. Every node that 0.1 can influence through the residual stream and MLPs (the black boxes, including MLP0 and its successors) is recomputed. The other attention heads (green) are frozen at their clean values, so the effect of MLP0 on 1.0 and 1.1 does not carry forward through those heads. The receivers 2.0 and 3.1 are not recomputed in this pass either, but their recomputed values are \emph{stored} separately (the small yellow circles) for later use.
+
+\section{Pass D}
+In pass D, run the clean pass again, but patch the receivers 2.0 and 3.1 with the values stored in pass C. Everything downstream of the receivers is recomputed (the black boxes) up to the output.
+
+\section{Measuring the Path Effect}
+Compare the probability of the correct answer, say ``Paris'', at the end of pass D with its probability in the clean pass B, which is the best one can expect. The difference is the effect of patching the path whose source is 0.1 and whose destinations are 2.0 and 3.1, because in pass D the receivers' values came from pass C, where only 0.1 was patched. The procedure is subtle and worth re-reading.
+
+\section{Counterfactual Prompts for IOI}
+For IOI, how is the corrupted prompt built? In ``When Mary and John went to the store, John gave a drink to'', replace the three names with random names A, B, C, and repeat this many times. Following the slide, $x_{\mathrm{orig}}$ is the original prompt and $x_{\mathrm{new}}$ the corresponding $p_{ABC}$ sample with three unrelated names. The answer, Mary, is the \textbf{indirect object} (IO). The two occurrences of John are the subject tokens $S_1$ and $S_2$; if a name occurred five times there would be $S_1,\dots,S_5$. The last token is END (Figure~\ref{fig:25-tokens}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\footnotesize,
+  tk/.style={draw=BFgray!60,rounded corners=1.5pt,inner sep=2.5pt,fill=white},
+  hl/.style={draw=#1,fill=#1!15,rounded corners=1.5pt,inner sep=2.5pt,thick}]
+\node[tk] (w1) {When};
+\node[hl=BFteal,right=2pt of w1] (io) {Mary};
+\node[tk,right=2pt of io] (w3) {and};
+\node[hl=BFamber,right=2pt of w3] (s1) {John};
+\node[tk,right=2pt of s1] (w5) {went to the store,};
+\node[hl=BFamber,right=2pt of w5] (s2) {John};
+\node[tk,right=2pt of s2] (w7) {gave a drink};
+\node[hl=BFviolet,right=2pt of w7] (end) {to};
+\node[below=3pt of io,BFteal] {IO};
+\node[below=3pt of s1,BFamber] {$S_1$};
+\node[below=3pt of s2,BFamber] {$S_2$};
+\node[below=3pt of end,BFviolet] {END};
+\node[right=8pt of end,BFred] (ans) {$\to$ \textbf{Mary}};
+\end{tikzpicture}
+\caption[Token positions in the IOI example]{\textbf{Token positions in the IOI example}: the indirect object (IO), the two subject tokens $S_1,S_2$, and the final position END where the prediction is made (after the slide at \vlink{2835}{47:15}).}\label{fig:25-tokens}
+\end{figure}
+
+\section{The IOI Logit Difference}
+The metric is the logit difference between the indirect object and the subject, $\Delta=z_{IO}-z_S$ (Mary minus John), which is high on a clean pass. Averaging over many counterfactuals, the effect of patching the path $h\to R$ is
+\begin{equation}
+E_{h\to R}=\mathbb{E}\big[\Delta_{\mathrm{patched}}-\Delta_{\mathrm{orig}}\big].\label{eq:25-ioi}
+\end{equation}
+Patching an important path lowers $\Delta$, so a \textbf{negative} effect indicates an important path.
+
+\section{Name-Mover Heads}
+The goal is to explain how GPT-2 produces ``Mary''. Start at the top with the name-mover heads. Path-patch from the output to all the heads below it, layer by layer, and see which heads change the Mary-versus-John logit difference most. Heads \textbf{9.6, 9.9 and 10.0} caused the biggest drop in the Mary-versus-John score when patched. A simpler check, effectively a logit lens, multiplies the heads' outputs by the unembedding matrix and asks whether Mary scores higher than John.
+
+\section{Checking Attention Patterns}
+Two more checks complete the identification. First, \textbf{look at their attention}: at the last token (``to''), these heads attend mostly to Mary rather than John. Second, \textbf{check that they copy}: whatever name these heads attend to, they push that name up in the output. They read Mary, prefer it and copy it to the output, which is why they are called name movers.
+
+\section{S-Inhibition Heads Revisited}
+How do the name movers know to look at Mary and not John? Some other heads must tell them. Heads \textbf{7.3, 7.9, 8.6 and 8.10} run just before the name movers and pass along a signal that John is the repeated name, so skip him. This is not black and white. Which part of a name-mover head decides where it looks? The query, because the query determines what it searches for. So the S-inhibition heads act on the name movers' queries. The chain is: S-inhibition heads shape what the name movers search for ($Q$), the name movers copy Mary, and the model's scores favour Mary over John.
+
+\section{Finding S-Inhibition Heads}
+To find them, use path patching with $W_Q$ of the name-mover heads as the receiver. Test every path from other heads to $W_Q$, drop each in isolation, and measure the change in $\Delta$, which measures how strongly the model prefers Mary over John. Cutting 7.3, 7.9, 8.6 and 8.10 sharply weakened the name movers' preference for Mary: the probability of John went up and that of Mary went down.
+
+\section{Who Flags the Repetition?}
+The S-inhibition heads only tell the name movers to lower John and raise Mary. Who told \emph{them} that John is repeated? Recall the token positions: $S_1$ is the first John, $S_2$ the second, and END the last token. The S-inhibition heads sit at END and mostly look at $S_2$, and they read the \emph{values} there. So the receiver is now $W_V$ of the S-inhibition heads, and path patching from all earlier heads into $W_V$ finds out which earlier heads wrote ``this name is a repeat'' into $S_2$.
+
+\section{Duplicate-Token Heads}
+Two types of heads turned out to check for duplicates. \textbf{Duplicate-token heads} (0.1, 3.0) sit at $S_2$, look back, find the identical earlier token $S_1$, and record ``I've seen this word before, and here is where.''
+
+\section{Induction Heads}
+\textbf{Induction heads} (5.5, 6.9) also sit at $S_2$. They look at the token right after the first John (``went'') and use the ``what came after last time'' trick, a second way of detecting that ``John'' is repeated and where. Induction heads essentially do string matching: they find an earlier occurrence and locate its position. They are well studied; the duplicate-token heads were the new discovery. Both groups signal roughly ``this name is a duplicate, and its earlier copy is at position $S_1$''. The S-inhibition heads read that signal and pass it on to the name movers. Either group, or both together, may be responsible.
+
+\section{The Full IOI Circuit}
+Further back, \textbf{previous-token heads} (2.2, 4.11), at position $S_1+1$, tag each token with the word before it. They feed the induction heads through $K$. Duplicate-token and induction heads write into the S-inhibition heads' values ($V$). The S-inhibition heads, at END, shape the name movers' queries ($Q$). The name movers, at END, copy Mary to the output, and the model predicts the non-repeated name (Figure~\ref{fig:25-ioi}, Table~\ref{tab:25-heads}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\scriptsize,
+  hd/.style={draw=#1,fill=#1!12,rounded corners=3pt,text width=1.7cm,align=center,minimum height=1.0cm}]
+\node[hd=BFgray] (pt) at (0,0) {\textbf{Previous token}\\2.2, 4.11\\at $S_1{+}1$};
+\node[hd=BFteal] (ind) at (2.55,0.85) {\textbf{Induction}\\5.5, 6.9\\at $S_2$};
+\node[hd=BFteal] (dup) at (2.55,-0.85) {\textbf{Duplicate token}\\0.1, 3.0\\at $S_2$};
+\node[hd=BFamber] (si) at (5.1,0) {\textbf{S-inhibition}\\7.3, 7.9, 8.6, 8.10\\at END};
+\node[hd=BFviolet] (nm) at (7.65,0) {\textbf{Name mover}\\9.6, 9.9, 10.0\\at END};
+\node[hd=BFred] (out) at (10.0,0) {\textbf{Output}\\``Mary''};
+\draw[-{Stealth},thick] (pt) -- node[above left=-2pt]{$K$} (ind);
+\draw[-{Stealth},thick] (ind) -- node[above right=-2pt]{$V$} (si);
+\draw[-{Stealth},thick] (dup) -- node[below right=-2pt]{$V$} (si);
+\draw[-{Stealth},thick] (si) -- node[above]{$Q$} (nm);
+\draw[-{Stealth},thick] (nm) -- (out);
+\end{tikzpicture}
+\caption[The IOI circuit in GPT-2 small]{\textbf{The IOI circuit in GPT-2 small}: head classes, their layer.head indices and positions, and the composition ($K$, $V$, $Q$) linking them (Wang et al., 2022, ``Interpretability in the Wild''; after the slide at \vlink{3575}{59:35}).}\label{fig:25-ioi}
+\end{figure}
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.2\linewidth}p{0.17\linewidth}p{0.1\linewidth}p{0.43\linewidth}@{}}
+\toprule
+\textbf{Head class} & \textbf{Heads} & \textbf{Position} & \textbf{Role}\\
+\midrule
+Previous token & 2.2, 4.11 & $S_1{+}1$ & Tag each token with the word before it\\
+Duplicate token & 0.1, 3.0 & $S_2$ & Flag the second John as a repeat of the first\\
+Induction & 5.5, 6.9 & $S_2$ & Detect the repeat via ``what came after last time''\\
+S-inhibition & 7.3, 7.9, 8.6, 8.10 & END & Read the flag; signal ``skip John'' to name movers' $Q$\\
+Name mover & 9.6, 9.9, 10.0 & END & Attend to Mary and copy it to the output\\
+\bottomrule
+\end{tabular}
+\caption{Head classes of the IOI circuit (slides at \vlink{3120}{52:00}--\vlink{3575}{59:35}).}\label{tab:25-heads}
+\end{table}
+
+\section{Testing a Path Hypothesis}
+Does the discovered circuit explain everything? Goldowsky-Dill et al.\ (2023, ``Localizing Model Behavior with Path Patching'') proposed two quantities. Let $x_r$ be the original prompt, $x_c$ the corrupted (counterfactual) prompt, $G$ the full graph, $D$ the distribution of input pairs and $\delta$ an output distance (for example KL divergence or absolute loss difference). The \textbf{average total effect} is the difference between the full network's metric on clean and corrupted prompts:
+\begin{equation}
+\mathrm{ATE}=\mathbb{E}_{(x_r,x_c)\sim D}\,\delta\big(G(x_r),G(x_c)\big).
+\end{equation}
+
+\section{Average Unexplained Effect}
+Let $H$ be the proposed important paths, the hypothesised circuit. $G_H(x_r,x_c)$ keeps $x_r$ on $H$ and uses $x_c$ on everything else. The \textbf{average unexplained effect} is how much of the behaviour the hypothesis does \emph{not} capture:
+\begin{equation}
+\mathrm{AUE}(H)=\mathbb{E}_{(x_r,x_c)\sim D}\,\delta\big(G(x_r),G_H(x_r,x_c)\big).
+\end{equation}
+
+\section{Proportion Explained}
+The largest possible unexplained effect is the full clean-minus-corrupted gap, the ATE. So $\mathrm{AUE}/\mathrm{ATE}$ is the proportion unexplained, and
+\begin{equation}
+\text{Proportion explained}=100\left(1-\frac{\mathrm{AUE}}{\mathrm{ATE}}\right)\%.\label{eq:25-prop}
+\end{equation}
+A good circuit has $\mathrm{AUE}\approx0$ and explains 100\%: the paths are sufficient. A very bad one has $\mathrm{AUE}\approx\mathrm{ATE}$ and explains 0\%: the explanation is insufficient (Figure~\ref{fig:25-prop}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.7\linewidth,height=4.2cm,xmin=0,xmax=1,ymin=0,ymax=105,xlabel={$\mathrm{AUE}/\mathrm{ATE}$},ylabel={proportion explained (\%)},
+  xtick={0,0.25,0.5,0.75,1},ytick={0,25,50,75,100},tick label style={font=\footnotesize},label style={font=\footnotesize}]
+\addplot[BFteal,very thick,domain=0:1] {100*(1-x)};
+\node[BFteal!70!black,anchor=west,font=\scriptsize] at (axis cs:0.03,95) {paths sufficient};
+\node[BFred,anchor=east,font=\scriptsize] at (axis cs:0.97,10) {explanation insufficient};
+\end{axis}
+\end{tikzpicture}
+\caption[Proportion explained]{\textbf{Proportion explained} as a function of the unexplained fraction, Eq.~\eqref{eq:25-prop} (slide at \vlink{3775}{62:55}).}\label{fig:25-prop}
+\end{figure}
+
+\begin{notebox}{Notes on sources}
+\begin{itemize}[leftmargin=1.2em]
+\item The playlist lists this lecture as Lec~25 (``Interpretability -- II''), but its title slide reads ``Part 3'' and it builds on Chapter~\ref{ch:24} (playlist Lec~26). It is placed here accordingly.
+\item The lecturer describes \texttt{tracr-xproportion} as requiring the second and fourth outputs to match. The target is actually the running proportion of \texttt{x} tokens, $[0,\tfrac12,\tfrac13,\tfrac12]$.
+\item The lecturer once lists the previous-token heads as ``2.1, 2.2, 4.11''; the circuit slide gives 2.2 and 4.11.
+\item In the path-patching walk-through the lecturer once says ``destinations are 3.0 and 2.0 and 3.1''; the receivers are $R=\{2.0,3.1\}$.
+\end{itemize}
+\end{notebox}
+
+\begin{casestudy}{Reading a circuit like a program}
+The IOI circuit reads like a short program. Tag each token with its predecessor (previous-token heads). Detect that a name has appeared before (induction and duplicate-token heads). Mark it ``do not output'' (S-inhibition). Copy the remaining name (name movers). Each step was found by a targeted patching experiment with a specific receiver ($K$, $V$ or $Q$), and the whole was checked against faithfulness, completeness and minimality.
+\end{casestudy}
+
+\begin{lessonbox}{Lecture takeaway: hypothesise, patch, verify}
+A circuit is a hypothesis about mechanism. Patching, node by node or path by path, finds the candidate components; faithfulness, completeness, minimality and the proportion explained test whether the hypothesis holds.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why is the whole model not an acceptable circuit?}
+It is trivially faithful and complete but explains nothing. Minimality rules it out by requiring every node to matter.
+\end{qabox}
+\begin{qabox}{Why normalise the logit-difference effect?}
+The raw effect is unbounded. Dividing by the clean-minus-corrupted gap puts it on a 0--1 scale, where 1 means full restoration.
+\end{qabox}
+\begin{qabox}{Why do path patching rather than node patching?}
+Patching a node changes every path through it. Path patching freezes the other heads and changes only the sender's contribution to the chosen receiver.
+\end{qabox}
+\begin{qabox}{Why is the receiver $W_Q$ when searching for S-inhibition heads?}
+The name movers' queries decide where they look. Heads that make them look at Mary rather than John must therefore act on their queries.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item Workflow: behaviour, task, data and metric; then granularity (a DAG of heads, MLPs or neurons); then iterative patching and pruning.
+\item Good circuits are faithful ($F(C)\approx F(M)$), complete (same degradation as $M$ under knockouts) and minimal (no free riders).
+\item Patching effects: probability gap, normalised logit difference in $[0,1]$, KL difference.
+\item ACDC prunes edges whose removal raises the KL divergence by less than $\tau$; path patching isolates a sender-to-receiver path in four passes.
+\item IOI in GPT-2 small: previous-token heads (2.2, 4.11), then induction (5.5, 6.9) and duplicate-token heads (0.1, 3.0), then S-inhibition (7.3, 7.9, 8.6, 8.10), then name movers (9.6, 9.9, 10.0).
+\item Proportion explained $=100(1-\mathrm{AUE}/\mathrm{ATE})\%$.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Fix the task and metric before you patch.
+\item Faithful is not enough: test completeness and minimality.
+\item Patch paths, not just nodes.
+\item Report how much your circuit explains.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item In a patching experiment, $\mathrm{LD}_{cl}=3.2$, $\mathrm{LD}_*=-0.4$ and $\mathrm{LD}_{pt}=2.3$. Compute the normalised patching effect.
+\item $F(M)=0.80$ and $F(C)=0.79$. Removing $K$ gives $F(M\setminus K)=0.76$ and $F(C\setminus K)=0.31$. Is $C$ faithful? Complete?
+\item A circuit has $\mathrm{ATE}=2.5$ and $\mathrm{AUE}=0.4$. What proportion is explained?
+\item Which receiver matrix would you choose to find heads that tell induction heads where to look, and why?
+\item For the Greater-Than task, why is a single-token logit difference a poor metric?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $(2.3-(-0.4))/(3.2-(-0.4))=2.7/3.6=0.75$.
+\item Faithful ($|0.80-0.79|=0.01$). Not complete: $|0.76-0.31|=0.45$, so $M$ has backup mechanisms outside $C$.
+\item $100(1-0.4/2.5)=84\%$.
+\item Their keys ($W_K$): previous-token heads feed induction heads through $K$, changing which source position matches.
+\item Many tokens are correct (18--99) and many wrong (00--17). A probability difference between the two sets captures the behaviour; a two-token logit difference does not.
+\end{enumerate}

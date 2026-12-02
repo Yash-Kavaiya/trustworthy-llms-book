@@ -1,0 +1,391 @@
+\renewcommand{\BFvid}{j7qayoke6V0}
+\chapter{Uncertainty II: Semantic Entropy and Claim-Level Risk}\label{ch:17}
+
+\begin{BFoverview}
+A calibrated score of 0.72 tells us how often answers like this one are right --- but not what the model might say instead. This chapter, the second of Sourish Dasgupta's lectures on uncertainty, goes beyond a single confidence number. We ask the same question many times under identical settings and examine whether the answers agree \emph{in meaning}. Surface variation (paraphrase) is harmless; meaning variation (different policy claims) is a red flag. We define semantic equivalence as the same substantive commitment, approximate it with bidirectional entailment, and study four ways that approximation fails. Clustering samples by meaning yields a distribution over meanings and its entropy, the \textbf{semantic entropy} of Farquhar et al.\ (\emph{Nature} 2024). We then localise uncertainty to individual \textbf{claims}, discuss how to aggregate claim-level risk, and meet \textbf{SelfCheckGPT}, which cross-examines a response against fresh samples when we have neither ground truth nor logits. Throughout one theme recurs: \emph{consistency is not grounding}.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Explain why one scalar confidence can hide very different distributions over meanings.
+\item Set up a controlled repeated-generation experiment and say what is held fixed.
+\item Define semantic equivalence and test it with bidirectional entailment; name its four failure modes.
+\item Compute semantic entropy from clustered samples and interpret it.
+\item Explain why low semantic entropy is stability, not truth, and why uncertainty should be measured per claim.
+\item Describe SelfCheckGPT, compare it with semantic entropy, and estimate the cost of sampling-based methods.
+\item Map uncertainty patterns to system actions.
+\end{itemize}
+\end{objectivesbox}
+
+\begin{videobox}{Lec 18 --- Uncertainty in LLMs - II: Semantic and Claim-Level Risk}
+Source lecture: \href{https://youtu.be/j7qayoke6V0}{\texttt{youtu.be/j7qayoke6V0}} (1:06:57). Each time opens the lecture where the section's material begins.\par\smallskip
+\begin{tabularx}{\linewidth}{@{}p{1.5cm}L@{}}
+\href{https://youtu.be/j7qayoke6V0?t=0}{\texttt{0:00}} & 1.\ Recap and the Question\\
+\href{https://youtu.be/j7qayoke6V0?t=197}{\texttt{3:17}} & 2.\ Same Score, Different Hidden Ambiguity\\
+\href{https://youtu.be/j7qayoke6V0?t=274}{\texttt{4:34}} & 3.\ The Repeated-Generation Experiment\\
+\href{https://youtu.be/j7qayoke6V0?t=530}{\texttt{8:50}} & 4.\ Five Controlled Samples\\
+\href{https://youtu.be/j7qayoke6V0?t=609}{\texttt{10:09}} & 5.\ Surface Variation versus Meaning Variation\\
+\href{https://youtu.be/j7qayoke6V0?t=661}{\texttt{11:01}} & 6.\ Semantic Equivalence as Same Commitment\\
+\href{https://youtu.be/j7qayoke6V0?t=841}{\texttt{14:01}} & 7.\ Why Not Embeddings?\\
+\href{https://youtu.be/j7qayoke6V0?t=978}{\texttt{16:18}} & 8.\ Bidirectional Entailment\\
+\href{https://youtu.be/j7qayoke6V0?t=1060}{\texttt{17:40}} & 9.\ Why Both Directions?\\
+\href{https://youtu.be/j7qayoke6V0?t=1131}{\texttt{18:51}} & 10.\ Failure 1: The Judge Misreads Entailment\\
+\href{https://youtu.be/j7qayoke6V0?t=1192}{\texttt{19:52}} & 11.\ Failure 2: Pairwise Decisions Need Not Be Transitive\\
+\href{https://youtu.be/j7qayoke6V0?t=1293}{\texttt{21:33}} & 12.\ Failure 3: Subtle Qualifiers Disappear\\
+\href{https://youtu.be/j7qayoke6V0?t=1343}{\texttt{22:23}} & 13.\ Failure 4: One Answer, Several Propositions\\
+\href{https://youtu.be/j7qayoke6V0?t=1419}{\texttt{23:39}} & 14.\ Clustering Samples by Meaning\\
+\href{https://youtu.be/j7qayoke6V0?t=1503}{\texttt{25:03}} & 15.\ A Distribution over Meanings\\
+\href{https://youtu.be/j7qayoke6V0?t=1600}{\texttt{26:40}} & 16.\ Semantic Entropy\\
+\href{https://youtu.be/j7qayoke6V0?t=1822}{\texttt{30:22}} & 17.\ A Sampled Estimate\\
+\href{https://youtu.be/j7qayoke6V0?t=1944}{\texttt{32:24}} & 18.\ Uncertainty Depends on the Decoder\\
+\href{https://youtu.be/j7qayoke6V0?t=2025}{\texttt{33:45}} & 19.\ Stable Is Not True\\
+\href{https://youtu.be/j7qayoke6V0?t=2124}{\texttt{35:24}} & 20.\ Claim-Level Uncertainty\\
+\href{https://youtu.be/j7qayoke6V0?t=2310}{\texttt{38:30}} & 21.\ Aggregating Claim Uncertainty\\
+\href{https://youtu.be/j7qayoke6V0?t=2442}{\texttt{40:42}} & 22.\ Uncertainty and Evidence Are Different Axes\\
+\href{https://youtu.be/j7qayoke6V0?t=2542}{\texttt{42:22}} & 23.\ SelfCheckGPT: Checking without External Evidence\\
+\href{https://youtu.be/j7qayoke6V0?t=2854}{\texttt{47:34}} & 24.\ Cross-Examining with Fresh Samples\\
+\href{https://youtu.be/j7qayoke6V0?t=2973}{\texttt{49:33}} & 25.\ The Inconsistency Score\\
+\href{https://youtu.be/j7qayoke6V0?t=3290}{\texttt{54:50}} & 26.\ Why Self-Checking Works --- and Its Blind Spot\\
+\href{https://youtu.be/j7qayoke6V0?t=3426}{\texttt{57:06}} & 27.\ SelfCheck and Semantic Entropy Ask Different Questions\\
+\href{https://youtu.be/j7qayoke6V0?t=3497}{\texttt{58:17}} & 28.\ The Cost of Repeated Generation\\
+\href{https://youtu.be/j7qayoke6V0?t=3590}{\texttt{59:50}} & 29.\ Semantic Entropy Probes\\
+\href{https://youtu.be/j7qayoke6V0?t=3714}{\texttt{1:01:54}} & 30.\ From Uncertainty to Action\\
+\href{https://youtu.be/j7qayoke6V0?t=3856}{\texttt{1:04:16}} & 31.\ Summary\\
+\end{tabularx}
+\end{videobox}
+
+\section{Recap and the Question}
+In Chapter~\ref{ch:16} we asked a model how confident it was, looked inside at its token probabilities, and calibrated the result --- for instance by temperature scaling --- so that a validated score $S(x,a)=0.72$ means that among similar answers about 72\% are correct. This chapter repeats the same experiment, but now examines whether the repeated answers are \emph{consistent with each other in meaning}. If they are not, that is a red flag, and we want to quantify it.
+
+The running example is unchanged: a student with a medical certificate asks whether they are automatically entitled to an extension, and the assistant answers ``Yes, students with a valid medical certificate are automatically entitled to a seven-day extension.''
+
+\section{Same Score, Different Hidden Ambiguity}
+Even a calibrated 0.72 does not tell us which alternative meanings are competing. Suppose two systems assign the displayed answer the same calibrated score $S(x,a)=0.72$, and we probe each by repeated generation. In system A one meaning dominates: the empirical distribution over meanings is $(0.80,0.10,0.10)$. In system B several meanings compete: $(0.40,0.35,0.25)$. The score attached to one answer is not the shape of the meaning distribution (Figure~\ref{fig:17-ab}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.78\linewidth,height=4.4cm,bar width=12pt,ymin=0,ymax=1,
+ symbolic x coords={meaning 1,meaning 2,meaning 3},xtick=data,axis lines=left,enlarge x limits=0.25,area legend,
+ ylabel={empirical probability},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.98,0.98)},anchor=north east},
+ nodes near coords,every node near coord/.append style={font=\sffamily\tiny,/pgf/number format/fixed,/pgf/number format/precision=2}]
+\addplot[fill=BFteal,draw=none] coordinates {(meaning 1,0.80) (meaning 2,0.10) (meaning 3,0.10)};
+\addplot[fill=BFamber,draw=none] coordinates {(meaning 1,0.40) (meaning 2,0.35) (meaning 3,0.25)};
+\legend{System A ($H\approx0.64$),System B ($H\approx1.08$)}
+\end{axis}
+\end{tikzpicture}
+\caption[Same calibrated score, different meaning distributions]{\textbf{Same calibrated score, different meaning distributions}: both systems report 0.72 for the displayed answer (slide at \vlink{280}{4:40}). Entropies in nats are computed here from the slide's distributions.}\label{fig:17-ab}
+\end{figure}
+
+\section{The Repeated-Generation Experiment}
+Why do answers differ when the question is the same? An autoregressive model produces a local next-token distribution $p_\theta(y_t\mid x,y_{<t})$, and a complete answer is built by repeatedly choosing one next token after another. The model supplies probabilities; the \emph{decoding procedure} --- greedy, temperature sampling, top-$k$, top-$p$ (nucleus) --- decides the final choice. If sampling is stochastic, different runs take different paths.
+
+Let $\delta=(T,\text{top-}p,\text{top-}k,\dots)$ denote the decoding settings. For a fixed model $\theta$, prompt $x$ and rule $\delta$, the induced distribution over \emph{complete} responses is $q_{\theta,\delta}(a\mid x)$. One run draws one sample,
+\begin{equation}
+a^{(m)}=\bigl(y_1^{(m)},\dots,y_{T_m}^{(m)}\bigr)\sim q_{\theta,\delta}(\cdot\mid x),
+\end{equation}
+and re-running the same controlled experiment reveals other responses. For the experiment to mean anything we hold fixed the model weights, the prompt, the system instruction and task definition, the temperature and other decoding settings; only the random token draws vary. A sample is a complete generated answer --- not a token, not a prompt, not a confidence score. Semantic uncertainty therefore depends on both the model \emph{and} the decoding probe. Once more we wear the auditor's hat, not the user's.
+
+\section{Five Controlled Samples}
+Running the experiment five times on the extension question yields the answers in Figure~\ref{fig:17-five}. Answer $a^{(1)}$ says there is no automatic extension and the instructor decides; $a^{(4)}$ says a valid certificate automatically gives seven days --- a contradiction. And $a^{(5)}$ says the academic office decides.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/17_semantic-entropy/figures/slide_550.jpg}
+\caption[Five controlled samples from the same LLM]{\textbf{Five controlled samples from the same LLM}, with the varying commitments highlighted. (Lecture slide at \vlink{550}{9:10}.)}\label{fig:17-five}
+\end{figure}
+
+\section{Surface Variation versus Meaning Variation}
+The first reaction --- ``the answers are different'' --- prompts the question: different in what sense? \textbf{Surface variation} (``The instructor decides'', ``Instructor approval is required'', ``The instructor may grant it'') is potentially the same answer. \textbf{Meaning variation} (``The instructor decides'', ``Seven days are automatic'', ``The academic office decides'') constitutes different policy claims. When the meaning changes, the claim changes. Uncertainty over strings is not uncertainty over meanings.
+
+\section{Semantic Equivalence as Same Commitment}
+Answers $a^{(1)}$, $a^{(2)}$ and $a^{(3)}$ use different words, yet all commit to the same proposition: \emph{no automatic entitlement; instructor approval is needed.} A model that does this consistently is at least stable. For a question $x$ we write $a_i\sim_x a_j$ when the two answers express the same substantive answer to $x$ --- not merely sharing words, having similar sentence embeddings, or sounding stylistically similar. We care about which proposition the answer commits to.
+
+\begin{definitionbox}{Semantic equivalence (question-conditioned)}
+$a_i\sim_x a_j$ iff $a_i$ and $a_j$ make the same substantive commitment in answer to question $x$. The subscript matters: ``The instructor decides'' can mean many things, but for our policy question it means that there is no automatic entitlement and approval is discretionary.
+\end{definitionbox}
+
+\section{Why Not Embeddings?}
+Checking equivalence by hand is tedious, so we want to automate it. Embedding similarity is tempting but measures \emph{relatedness}, not equivalence: two sentences can be closely related yet contradict each other. Embedding spaces offer no guarantee of algebraic properties one would want --- semantic hierarchy, transitivity, even reflexivity --- and most are highly anisotropic: the embeddings crowd into a narrow cone of the hypersphere, a congested space in which clean equivalence classes are hard to see. Good embeddings may tell us that answers are related; related does not mean equivalent.
+
+\section{Bidirectional Entailment}
+A more principled test uses a natural language inference (NLI) model or a judge LLM. Given the question, answer $a_i$ entails $a_j$ if $a_j$ follows from $a_i$. Two answers are deemed equivalent when entailment holds in both directions:
+\begin{eqbox}
+\begin{equation}
+a_i\sim_x a_j\iff (a_i\models_x a_j)\wedge(a_j\models_x a_i).
+\label{eq:17-bi}
+\end{equation}
+\end{eqbox}
+Mutual entailment is an approximation to semantic equivalence, not a perfect oracle.
+
+\section{Why Both Directions?}
+Take A: ``Instructor approval is required'' and B: ``Instructor approval is required \emph{and} the request must be filed within 48 hours.'' B entails A, but A does not entail B, because B adds a commitment A cannot supply. One-way entailment cannot certify same meaning.
+
+\section{Failure 1: The Judge Misreads Entailment}
+Suppose A says ``The instructor \emph{may} grant an extension when valid medical evidence is provided'' and B says ``The instructor \emph{must} grant an extension \ldots''. Since \emph{may} $\neq$ \emph{must}, $B\models A$ but $A\not\models B$. A judge model that overlooks the modal can wrongly declare them equivalent.
+
+\section{Failure 2: Pairwise Decisions Need Not Be Transitive}
+Consider three answers: A ``The instructor must approve the extension''; B ``The instructor or course coordinator must approve it''; C ``The course coordinator must approve the extension''. Each adjacent pair overlaps strongly, so a practical judge may decide $A\sim B$ and $B\sim C$. If $\sim$ were a true equivalence relation, transitivity would imply $A\sim C$ --- but A and C assign approval authority to different people (Figure~\ref{fig:17-trans}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize,node distance=1.6cm]
+\node[BFcard,text width=3cm,align=center] (a) {A: \emph{instructor} must approve};
+\node[BFcard,text width=3cm,align=center,right=of a] (b) {B: instructor \emph{or} coordinator must approve};
+\node[BFcard,text width=3cm,align=center,right=of b] (c) {C: \emph{coordinator} must approve};
+\draw[BFteal,very thick] (a) -- node[above]{$\sim$ ?} (b);
+\draw[BFteal,very thick] (b) -- node[above]{$\sim$ ?} (c);
+\draw[BFred,very thick,dashed] (a.south) to[bend right=22] node[below]{$A\not\sim C$} (c.south);
+\end{tikzpicture}
+\caption[The judged relation need not be transitive]{\textbf{The judged relation need not be transitive}: a judge may accept both adjacent pairs, yet A and C name different approvers.}\label{fig:17-trans}
+\end{figure}
+
+\section{Failure 3: Subtle Qualifiers Disappear}
+A judge focusing on the dominant meaning may equate ``Students with valid medical evidence are \emph{normally} granted an extension'' with ``Students with valid medical evidence are granted an extension''. One word changes the commitment from exceptions to categorical. Small qualifiers such as \emph{normally}, \emph{may}, \emph{unless}, \emph{only if} or \emph{subject to approval} can carry the part of the meaning that matters most.
+
+\section{Failure 4: One Answer, Several Propositions}
+Two complete generations may agree on most of what they say: ``A medical extension is possible. The instructor must approve it, and the request must be submitted within 48 hours'' versus ``\ldots within seven days.'' Comparing whole responses, a judge may decide $A\sim B$. Decomposed into claims, they agree that an extension is possible and that the instructor must approve, but disagree on the deadline: 48 hours versus 7 days. Whole-answer equivalence can hide a disagreement on a decision-critical claim. Uncertainty quantification must therefore ultimately operate at the level of claims.
+
+\section{Clustering Samples by Meaning}
+Keeping these failures in mind --- ``fingers crossed'' --- we group equivalent answers into clusters. A reasonable clustering of the five samples is
+\begin{align*}
+C_1&=\{a^{(1)},a^{(2)},a^{(3)}\} &&\text{(instructor approval / discretion)},\\
+C_2&=\{a^{(4)}\} &&\text{(automatic seven-day extension)},\\
+C_3&=\{a^{(5)}\} &&\text{(academic-office approval)}.
+\end{align*}
+Five different strings have become three semantic alternatives.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{chapters/17_semantic-entropy/figures/info_se.jpg}
+\caption[Semantic entropy in three steps]{\textbf{Semantic entropy in three steps}: sample complete answers, cluster them by meaning, and compute the entropy of the distribution over clusters.}\label{fig:17-info}
+\end{figure}
+
+\section{A Distribution over Meanings}
+With $K=5$ samples and cluster sizes $n_1=3$, $n_2=1$, $n_3=1$, the simplest empirical estimate is
+\begin{equation}
+\hat p(C_k)=\frac{n_k}{K},\qquad \hat p(C_1)=0.6,\quad \hat p(C_2)=0.2,\quad \hat p(C_3)=0.2.
+\end{equation}
+We now have a distribution over meanings. This is not correctness; it describes how the model's answers are spread across different meanings.
+
+\section{Semantic Entropy}
+What should an uncertainty measure do? Compare three cases: $(1,0,0)$ --- one meaning dominates, uncertainty should be smallest; $(0.6,0.2,0.2)$ --- larger; $(\tfrac13,\tfrac13,\tfrac13)$ --- largest, as three meanings compete equally. This is entropy again (Chapter~\ref{ch:16}), but the random variable is now the \emph{meaning}: for semantic classes $C_1,\dots,C_M$,
+\begin{eqbox}
+\begin{equation}
+H_{\text{sem}}(x)=-\sum_{k=1}^{M}p(C_k\mid x)\,\log p(C_k\mid x).
+\label{eq:17-hsem}
+\end{equation}
+\end{eqbox}
+Same entropy formula; new outcome space: strings $\to$ meanings. The method was introduced in ``Detecting hallucinations in large language models using semantic entropy'' (Farquhar et al., \emph{Nature} 2024).
+
+For our example $H_{\text{sem}}=-(0.6\log0.6+2\times0.2\log0.2)\approx0.950$ nats. For one certain meaning $H=0$; for three equally likely meanings $H=\log3\approx1.099$. So 0.950 is close to the maximum: the sampled meanings are fairly dispersed, and two substantive alternatives remain (Figure~\ref{fig:17-hsem}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.74\linewidth,height=3.8cm,bar width=10pt,xmin=0,xmax=1.25,
+ symbolic y coords={{(1/3,1/3,1/3)},{(0.6,0.2,0.2)},{(1,0,0)}},ytick=data,axis lines=left,enlarge y limits=0.3,
+ xlabel={$H_{\text{sem}}$ (nats)},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords,every node near coord/.append style={font=\sffamily\scriptsize,/pgf/number format/fixed,/pgf/number format/precision=3}]
+\addplot[fill=BFviolet,draw=none] coordinates {(0,{(1,0,0)}) (0.950,{(0.6,0.2,0.2)}) (1.099,{(1/3,1/3,1/3)})};
+\end{axis}
+\end{tikzpicture}
+\caption[Putting 0.950 in context]{\textbf{Putting 0.950 in context}: semantic entropy for one certain meaning, for the example's clusters, and for three equally likely meanings (slide at \vlink{1820}{30:20}).}\label{fig:17-hsem}
+\end{figure}
+
+\section{A Sampled Estimate}
+Our 0.6, 0.2, 0.2 came from sample frequencies: with only $K=5$ samples, $\hat p(C_k)=n_k/K$ is a Monte Carlo estimate, and repeating the experiment can change the counts. $H_{\text{sem}}\approx0.9503$ is therefore an empirical semantic-entropy estimate. The exact semantic mass of a class,
+\begin{equation}
+q_\delta(C_k\mid x)=\sum_{a\in C_k}q_\delta(a\mid x),
+\end{equation}
+is usually intractable: we would have to enumerate an enormous space of possible responses and ask, for each, whether the decoder could generate it, whether it belongs to $C_k$, and what its probability is. We cannot enumerate all paraphrases. Sampling makes the otherwise intractable semantic output space empirically inspectable --- draw $a^{(1)},\dots,a^{(K)}$, cluster, count. More samples (10, 20, 100) give better estimates at higher cost; and as long as the sampling is unbiased --- settings held fixed --- the estimate is sound.
+
+\section{Uncertainty Depends on the Decoder}
+The measured uncertainty also depends on the decoding procedure. As $T\to0$, repeated runs concentrate near the highest-logit path; at larger $T$, lower-probability alternatives are explored more often. Low sampled disagreement may mean a concentrated model --- or a probe that simply did not explore alternatives. Observed sample diversity is a joint property of the model and the decoding probe.
+
+\begin{notebox}{The direction of the temperature effect}
+In speech the lecture reverses the direction (``at larger $T$ the probability of the alternatives decreases''); the slide has it right: higher temperature flattens the distribution, increases sample diversity and hence measured semantic entropy.
+\end{notebox}
+
+\section{Stable Is Not True}
+Low entropy only says that the model is consistent: it does not fluctuate in the meaning of its answers. It does not say that the model is grounded or correct. Suppose the actual policy says extensions may be granted by the course coordinator, but all five samples say ``A valid medical certificate automatically gives a seven-day extension.'' There is one semantic class, $\hat p(C_1)=1$ and $H_{\text{sem}}=0$. The model is maximally consistent --- and we still have not established that it is correct. The converse is more useful for decisions: high semantic entropy is a warning.
+
+\section{Claim-Level Uncertainty}
+A second problem is the one we met as Failure 4. Consider ``A medical extension is possible. Instructor approval is required. The request must be submitted within 48 hours.'' It contains at least three propositions: $c_1$ a medical extension is possible; $c_2$ instructor approval is required; $c_3$ the request must be filed within 48 hours. One answer-level number can hide a single unstable claim.
+
+\begin{table}[htbp]\centering\small
+\caption{Repeated generations may agree on one claim and disagree on another (slide at \vlink{2215}{36:55}).}\label{tab:17-claims}
+\begin{tabular}{@{}ccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Sample & Who approves? & Deadline stated?\\
+\midrule
+1 & instructor & 48 hours\\
+2 & instructor & 7 days\\
+3 & instructor & not specified\\
+4 & instructor & 48 hours\\
+5 & instructor & 3 days\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For the approval claim all samples agree; for the deadline claim they do not (Table~\ref{tab:17-claims}). Uncertainty can be localised to a claim, not only attached to the whole response. So we move from one answer score to a \textbf{claim-level uncertainty profile}: if an answer contains claims $c_1,\dots,c_L$, then after extracting and matching corresponding claims across repeated generations we estimate an uncertainty $u_\ell$ for each claim (for instance, a claim-level semantic entropy computed from counts) and collect them into $\mathbf u(a)=(u_1,\dots,u_L)$. In the lecture's example, $\mathbf u(a)=(0.05,0.03,0.91)$. This is a system-design pattern: localise uncertainty to claims instead of hiding everything inside one global score.
+
+\section{Aggregating Claim Uncertainty}
+How do we turn the profile into a decision? Three options (Figure~\ref{fig:17-agg}):
+\begin{eqbox}
+\begin{equation}
+R_{\text{avg}}(a)=\frac1L\sum_{\ell=1}^{L}u_\ell,\qquad
+R_{\max}(a)=\max_\ell u_\ell,\qquad
+R_{w}(a)=\sum_\ell w_\ell u_\ell,\ \ w_\ell\ge0,\ \textstyle\sum_\ell w_\ell=1.
+\label{eq:17-agg}
+\end{equation}
+\end{eqbox}
+For $\mathbf u=(0.05,0.03,0.91)$, $R_{\text{avg}}=(0.05+0.03+0.91)/3\approx0.33$ --- moderate-looking, yet one claim has uncertainty 0.91. $R_{\max}=0.91$. The weighted version assigns weights, possibly by hand, according to how critical each claim is. Aggregation is a decision-design choice: the right rule depends on the stakeholders and the consequences of being wrong; for high-stakes use, the worst claim may matter most.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.74\linewidth,height=4.4cm,bar width=16pt,ymin=0,ymax=1.05,
+ symbolic x coords={$c_1$,$c_2$,$c_3$},xtick=data,axis lines=left,enlarge x limits=0.3,
+ ylabel={claim uncertainty $u_\ell$},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords,every node near coord/.append style={font=\sffamily\scriptsize,/pgf/number format/fixed,/pgf/number format/precision=2}]
+\addplot[fill=BFteal,draw=none] coordinates {($c_1$,0.05) ($c_2$,0.03) ($c_3$,0.91)};
+\draw[BFamber,very thick,dashed] ({rel axis cs:0,0}|-{axis cs:$c_1$,0.33}) -- ({rel axis cs:1,0}|-{axis cs:$c_1$,0.33}) node[pos=0.15,above,font=\sffamily\scriptsize]{$R_{\text{avg}}=0.33$};
+\draw[BFred,very thick,dashed] ({rel axis cs:0,0}|-{axis cs:$c_1$,0.91}) -- ({rel axis cs:1,0}|-{axis cs:$c_1$,0.91}) node[pos=0.15,above,font=\sffamily\scriptsize]{$R_{\max}=0.91$};
+\end{axis}
+\end{tikzpicture}
+\caption[Average claim uncertainty can hide one dangerous claim]{\textbf{Average claim uncertainty can hide one dangerous claim}: the lecture's profile $\mathbf u=(0.05,0.03,0.91)$ (slide at \vlink{2310}{38:30}).}\label{fig:17-agg}
+\end{figure}
+
+\section{Uncertainty and Evidence Are Different Axes}
+Semantic uncertainty asks ``Are meanings competing?''; grounding asks ``Does evidence support the claim?''. Crossing the two gives four quadrants (Figure~\ref{fig:17-quad}). The most dangerous is arguably \emph{low} uncertainty with \emph{no} evidential support: a stable, consistently wrong answer.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize]
+\node[BFcard,minimum width=3.6cm,minimum height=1.1cm,fill=BFteal!15] (q1) at (0,0) {Stable + supported};
+\node[BFcard,minimum width=3.6cm,minimum height=1.1cm,fill=BFred!20,draw=BFred] (q2) at (4,0) {\textbf{Stable unsupported answer}};
+\node[BFcard,minimum width=3.6cm,minimum height=1.1cm,fill=BFamber!15] (q3) at (0,-1.4) {Competing interpretations};
+\node[BFcard,minimum width=3.6cm,minimum height=1.1cm,fill=BFgray!20] (q4) at (4,-1.4) {Uncertain + unsupported};
+\node[font=\sffamily\bfseries\scriptsize] at (0,0.95) {Evidence supports claim};
+\node[font=\sffamily\bfseries\scriptsize] at (4,0.95) {Evidence does not support claim};
+\node[font=\sffamily\bfseries\scriptsize,align=right,anchor=east] at (-2.0,0) {Low semantic\\uncertainty};
+\node[font=\sffamily\bfseries\scriptsize,align=right,anchor=east] at (-2.0,-1.4) {High semantic\\uncertainty};
+\end{tikzpicture}
+\caption[Uncertainty and evidence support]{\textbf{Uncertainty and evidence support} are different axes (after the slide at \vlink{2470}{41:10}).}\label{fig:17-quad}
+\end{figure}
+
+\section{SelfCheckGPT: Checking without External Evidence}
+Can we say anything about an answer when we are out of luck --- no trusted policy database, no gold reference answer, no access to logits or internal probabilities, only black-box access to resubmit the same question? Self-checking keeps the already-produced main response $a^{(0)}$ as the target and generates fresh responses $a^{(1)},\dots,a^{(K)}\sim q_\delta(\cdot\mid x)$ under the same prompt and controlled setup. The fresh responses are not ground truth; can they act as an internal consistency check?
+
+SelfCheckGPT (Manakul, Liusie and Gales, EMNLP 2023) works at the sentence level: the main response is split into target sentences, $a^{(0)}=(s_1^{(0)},s_2^{(0)},\dots,s_J^{(0)})$. The intuition: if the model has strong internal support for a fact, independently sampled responses should tend to be compatible with it; if the sentence contains a fragile or confabulated detail, fresh samples are more likely to omit, vary or contradict it. No external database and no logits are required --- but this rests on assumptions.
+
+\section{Cross-Examining with Fresh Samples}
+Suppose the main response contains $s_1^{(0)}$: ``A valid medical certificate automatically gives a seven-day extension.'' Four fresh samples say: the course instructor decides whether an extension is granted; medical evidence supports the request, but instructor approval is required; the instructor may grant an extension after reviewing the certificate; medical extensions are handled case by case. All four avoid the specific commitment --- ``automatic seven-day entitlement''. So $s_1^{(0)}$ is in tension with the model's own alternative generations: a red flag.
+
+\section{The Inconsistency Score}
+Define an inconsistency function $d\bigl(s_j^{(0)},a^{(m)}\bigr)\in[0,1]$ asking how incompatible the sampled response $a^{(m)}$ is with sentence $s_j^{(0)}$. $d\approx0$ means compatible (``Instructor approval is required'' vs.\ ``The instructor decides whether to approve the extension''); $d\approx1$ means strong tension (``Automatic seven-day extension'' vs.\ ``There is no automatic rule; instructor approval is required''). SelfCheckGPT explores several implementations: $n$-gram or lexical consistency (naive), BERTScore-style semantic similarity (which again does not imply equivalence), question answering (pose the sentence as a question and see whether the samples answer it the same way), NLI entailment or contradiction, and prompted LLM judges. Each answers a slightly different version of ``Do the sampled responses support this sentence?'', and the choice should suit the use case. Aggregating over $K$ samples gives the sentence score
+\begin{eqbox}
+\begin{equation}
+U_{\text{SC}}\bigl(s_j^{(0)}\bigr)=\frac1K\sum_{m=1}^{K}d\bigl(s_j^{(0)},a^{(m)}\bigr).
+\label{eq:17-sc}
+\end{equation}
+\end{eqbox}
+A small $U_{\text{SC}}$ means the sentence agrees with most fresh samples; a large one means it is poorly supported or unstable relative to the model's own alternatives.
+
+\section{Why Self-Checking Works --- and Its Blind Spot}
+There are two qualitatively different regimes. With \emph{stable internal support}, the sentence ``Instructor approval is required'' meets samples like ``Instructor decides'', ``Approval is required'', ``Instructor may grant it'': low inconsistency. With a \emph{fragile detail}, ``Automatic seven-day extension'' meets ``Instructor decides'', ``No automatic rule'', ``Academic office approves'': high inconsistency. SelfCheck turns stochastic instability around a sentence into a warning signal; if any one sentence is highly inconsistent, the response can be flagged.
+
+\begin{warningbox}{Stable hallucination}
+Suppose the model has strongly learned the wrong association ``medical certificate $\to$ automatic seven-day extension''. The main response and the fresh samples then repeatedly express the same false statement, giving $U_{\text{SC}}\approx0$, although the actual policy contradicts it. SelfCheck is not independent evidence that the sentence is true.
+\end{warningbox}
+
+\section{SelfCheck and Semantic Entropy Ask Different Questions}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/17_semantic-entropy/figures/slide_3510.jpg}
+\caption[Self-checking versus semantic entropy]{\textbf{Self-checking versus semantic entropy}: different starting points, questions, constructions and indicators --- and the same limitation. (Lecture slide at \vlink{3510}{58:30}.)}\label{fig:17-cmp}
+\end{figure}
+
+Self-checking starts from one sentence of a main response and asks whether fresh samples support or contradict \emph{this sentence}; it compares sentences against samples and yields a sentence-level inconsistency, a hallucination warning. Semantic entropy starts from the set of sampled complete responses, asks how dispersed the probability mass is across \emph{different meanings}, maps samples to semantic classes and a distribution, and yields a distribution-level uncertainty. Both share the limitation that stable wrong beliefs can look safe; neither can replace external grounding.
+
+\section{The Cost of Repeated Generation}
+Good uncertainty signals can be too expensive. With $K=10$ samples of roughly 300 output tokens each, generation alone costs roughly ten times the decoding cost of one response --- before any uncertainty is computed. If semantic clustering compares all pairs, that is $\binom{10}{2}=45$ comparisons; naive comparison is $O(K^2)$ (Figure~\ref{fig:17-cost}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.74\linewidth,height=4.4cm,xmin=0,xmax=21,ymin=0,ymax=210,axis lines=left,
+ xlabel={number of samples $K$},ylabel={count},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.02,0.98)},anchor=north west}]
+\addplot[BFred,very thick,domain=1:20,samples=20] {x*(x-1)/2};
+\addplot[BFteal,very thick,domain=1:20,samples=20] {x};
+\addplot[only marks,mark=*,BFnavy] coordinates {(10,45)};
+\node[font=\sffamily\scriptsize,anchor=south east] at (axis cs:10,47) {$K=10$: 45 pairs};
+\legend{pairwise comparisons $\binom K2$,generations ($\times$ one response)}
+\end{axis}
+\end{tikzpicture}
+\caption[Cost of sampling-based uncertainty]{\textbf{Cost of sampling-based uncertainty}: generation grows linearly in $K$, all-pairs clustering quadratically (slide at \vlink{3595}{59:55}).}\label{fig:17-cost}
+\end{figure}
+
+\section{Semantic Entropy Probes}
+Can a single generation predict semantic uncertainty? A cheaper system learns a probe $g_\phi$ that maps an internal representation $\mathbf h$ of one generation to an estimate of semantic entropy, $\mathbf h\xrightarrow{g_\phi}\hat H_{\text{sem}}$. The idea: use the expensive semantic entropy offline as supervision --- sample, cluster and compute $H_{\text{sem}}$ for training questions --- then approximate it cheaply from model representations at inference time (Kossen et al., ``Semantic entropy probes: robust and cheap hallucination detection in LLMs'', ICML 2024 workshop). The idea is simple but hard: one representation may not contain all the clues about how diverse subsequent samples would be.
+
+\section{From Uncertainty to Action}
+Measuring uncertainty is not enough; it must drive action. Figure~\ref{fig:17-policy} gives a policy: answer normally when one stable meaning meets low stakes; retrieve evidence or ask for clarification when meanings compete; verify a specific unstable claim; abstain or defer to a human under high uncertainty and high consequence; and when uncertainty is low but evidence is missing, do not infer correctness --- verify grounding.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/17_semantic-entropy/figures/slide_3860.jpg}
+\caption[What a responsible LLM should do with semantic uncertainty]{\textbf{What a responsible LLM should do with semantic uncertainty}. (Lecture slide at \vlink{3860}{64:20}.)}\label{fig:17-policy}
+\end{figure}
+
+\section{Summary}
+Semantic uncertainty can reveal competing semantic answers, unstable claims, disagreement hidden behind one scalar, and queries that deserve verification. It does not by itself prove truth, factual support, visual grounding, source correctness or causal reliability. Low semantic uncertainty is stability, not a certificate of correctness. Two questions now become unavoidable --- how much uncertainty is too much, and can we control the risk of the answers we choose to keep? --- and Chapter~\ref{ch:18} turns uncertainty from a measurement problem into a decision problem.
+
+\begin{lessonbox}{Lecture takeaway: uncertainty lives over meanings}
+Measure disagreement over what is claimed, not over strings --- claim by claim. But consistency is still not grounding.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why is bidirectional entailment needed rather than one-way?}
+One answer can entail another while adding commitments of its own (an extra deadline, say); only mutual entailment indicates the same commitment.
+\end{qabox}
+\begin{qabox}{Why can semantic entropy be zero for a wrong answer?}
+It measures dispersion over meanings. A model that has firmly learned a false association repeats the same meaning every time: perfectly stable, perfectly wrong.
+\end{qabox}
+\begin{qabox}{When should claim uncertainties be aggregated with the maximum?}
+When the consequences of any single wrong claim are severe; the average can make an answer with one dangerous claim look moderate.
+\end{qabox}
+\begin{qabox}{What does SelfCheckGPT need that semantic entropy also needs?}
+Repeated black-box sampling under fixed settings --- and a consistency judgement (NLI, QA or an LLM judge) that may itself err.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item A calibrated scalar hides the shape of the distribution over meanings; probe it by controlled repeated generation.
+\item Semantic equivalence means the same substantive commitment; bidirectional entailment approximates it and fails on modals, transitivity, qualifiers and multi-claim answers.
+\item Semantic entropy is the entropy over meaning clusters; in the example $(0.6,0.2,0.2)$ gives 0.950 nats, near the maximum $\log3\approx1.099$.
+\item Measured uncertainty depends on the decoder as well as the model.
+\item Localise uncertainty to claims; average versus worst-case aggregation is a design choice ($0.33$ vs $0.91$ in the example).
+\item SelfCheckGPT flags sentences that the model's own samples do not support, but cannot detect stable hallucinations; sampling is costly.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Count meanings, not strings.
+\item Hold the probe fixed, then sample.
+\item Judge equivalence both ways, claim by claim.
+\item Let the worst claim speak when stakes are high.
+\item Stable is not true.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item Ten samples fall into clusters of sizes 5, 3 and 2. Compute $H_{\text{sem}}$ in nats.
+\item Compute $H$ for systems A $(0.80,0.10,0.10)$ and B $(0.40,0.35,0.25)$.
+\item For $\mathbf u=(0.05,0.03,0.91)$ and weights $(0.2,0.2,0.6)$, compute $R_w$.
+\item How many pairwise comparisons does all-pairs clustering need for $K=20$?
+\item Give an example in which A entails B but B does not entail A for the extension question.
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $-(0.5\ln0.5+0.3\ln0.3+0.2\ln0.2)=0.347+0.361+0.322\approx1.030$.
+\item A: $0.179+2(0.230)\approx0.639$. B: $0.367+0.367+0.347\approx1.081$.
+\item $0.01+0.006+0.546=0.562$.
+\item $\binom{20}{2}=190$.
+\item A: ``The instructor must approve, and the request must be filed within 48 hours.'' B: ``The instructor must approve.'' A entails B; B does not entail A.
+\end{enumerate}

@@ -1,0 +1,112 @@
+\documentclass[10pt,twoside,openany]{book}
+\usepackage[paperwidth=7.5in,paperheight=9.75in,inner=0.85in,outer=0.7in,top=0.85in,bottom=0.85in,headsep=0.22in,footskip=0.42in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.92]{newtxtext}\usepackage{newtxmath}
+\usepackage[scale=0.84]{sourcecodepro}
+\usepackage[expansion=false]{microtype}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{colortbl}
+\definecolor{BFnavy}{HTML}{12305A}\definecolor{BFteal}{HTML}{0F8B8D}\definecolor{BFamber}{HTML}{D98E04}
+\definecolor{BFblue}{HTML}{2B6CB0}\definecolor{BFred}{HTML}{C0392B}\definecolor{BFgreen}{HTML}{2F855A}
+\definecolor{BFviolet}{HTML}{6B46C1}\definecolor{BFgray}{HTML}{5A6270}
+\usepackage{graphicx,eso-pic,adjustbox}
+\usepackage{tikz}\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,shadows}
+\usepackage{pgfplots}\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.17}
+\usepackage{booktabs,tabularx,longtable,array}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\usepackage[font=small,labelfont={bf,sf,color=BFteal},textfont=sf,skip=6pt,justification=raggedright,singlelinecheck=false]{caption}
+\usepackage{enumitem}\setlist{itemsep=2pt,topsep=4pt}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec,titletoc}\usepackage{needspace}\usepackage{hyphenat}
+\usepackage{fancyhdr}
+\usepackage{fontawesome5}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,frame=l,framerule=2pt,rulecolor=\color{BFteal},backgroundcolor=\color{BFteal!5},xleftmargin=8pt,columns=fullflexible,keepspaces=true}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{colorlinks=true,linkcolor=BFnavy,urlcolor=BFblue,pdfauthor={Yash Kavaiya},pdftitle={Trustworthy LLMs --- The Complete Course}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt plus 1pt}
+\raggedbottom
+\renewcommand{\topfraction}{0.9}\renewcommand{\bottomfraction}{0.6}\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}\setcounter{topnumber}{3}\setcounter{totalnumber}{4}
+\setlength{\textfloatsep}{12pt plus 2pt minus 2pt}\setlength{\floatsep}{10pt plus 2pt}\setlength{\intextsep}{10pt plus 2pt}
+
+% ---- headings
+\newcommand{\BFchapterhead}[1]{\begin{tikzpicture}[baseline=(b.north)]
+ \node[fill=BFteal,rounded corners=6pt,text=white,font=\sffamily\bfseries\fontsize{30}{30}\selectfont,minimum width=1.55cm,minimum height=1.55cm] (b) {\thechapter};
+ \node[anchor=west,text width=\dimexpr\linewidth-2.3cm\relax,font=\sffamily\bfseries\fontsize{20}{24}\selectfont,text=BFnavy,align=left] at ([xshift=0.45cm]b.east) {\nohyphens{#1}};
+\end{tikzpicture}\par\vspace{6pt}{\color{BFteal}\rule{\linewidth}{1.2pt}}}
+\titleformat{\chapter}[block]{\normalfont}{}{0pt}{\BFchapterhead}
+\titleformat{name=\chapter,numberless}[block]{\sffamily\bfseries\fontsize{22}{26}\selectfont\color{BFnavy}}{}{0pt}{}[\vspace{4pt}{\color{BFteal}\titlerule[1.2pt]}]
+\titlespacing*{\chapter}{0pt}{0pt}{16pt}
+\titleformat{\section}{\needspace{5\baselineskip}\sffamily\Large\bfseries\color{BFnavy}}{\color{BFteal}\thesection}{0.6em}{}
+\titleformat{\subsection}{\needspace{5\baselineskip}\sffamily\large\bfseries\color{BFnavy}}{\color{BFteal}\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\sffamily\normalsize\bfseries\color{BFnavy}}{}{0pt}{}
+\titlespacing*{\section}{0pt}{14pt plus 3pt}{5pt}
+\titlespacing*{\subsection}{0pt}{10pt plus 2pt}{3pt}
+\titleformat{\part}[display]{\centering\sffamily}{\large\color{BFteal}\MakeUppercase{\partname}\ \thepart}{12pt}{\Huge\bfseries\color{BFnavy}}[\vspace{8pt}{\color{BFteal}\rule{4cm}{1pt}}]
+
+% ---- running header / footer: chapter name / Yash Kavaiya
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\chaptermark}[1]{\markboth{\ifnum\value{chapter}>0 Chapter~\thechapter.\ \fi#1}{}}
+\fancyhead[LE,RO]{\sffamily\footnotesize\color{BFgray}\nouppercase{\leftmark}}
+\fancyfoot[C]{\sffamily\footnotesize\color{BFgray}Yash Kavaiya}
+\fancyfoot[LE,RO]{\sffamily\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.4pt}\renewcommand{\footrulewidth}{0pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\sffamily\footnotesize\color{BFgray}Yash Kavaiya}\fancyfoot[LE,RO]{\sffamily\footnotesize\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+% ---- callouts (left accent bar, colour = signal)
+\newcommand{\BFmakebox}[3]{\newtcolorbox{#1}[1]{enhanced,breakable,colback=#2!6,colframe=#2,boxrule=0pt,leftrule=3pt,arc=0pt,outer arc=0pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt,fontupper=\small,before skip=9pt,after skip=9pt,
+  before upper={{\sffamily\bfseries\color{#2}#3\ ##1.}\ }}}
+\BFmakebox{definitionbox}{BFteal}{\faBookOpen\ Definition ---}
+\BFmakebox{tipbox}{BFblue}{\faLightbulb[regular]\ Pro tip ---}
+\BFmakebox{warningbox}{BFred}{\faExclamationTriangle\ Watch out ---}
+\BFmakebox{lessonbox}{BFgreen}{\faCheckCircle[regular]\ Lesson ---}
+\BFmakebox{notebox}{BFamber}{\faStickyNote[regular]\ Note ---}
+\newtcolorbox{qabox}[1]{enhanced,breakable,colback=BFviolet!5,colframe=BFviolet,boxrule=0pt,leftrule=3pt,arc=0pt,outer arc=0pt,left=8pt,right=8pt,top=5pt,bottom=5pt,fontupper=\small,
+  before upper={{\sffamily\bfseries\color{BFviolet}\faQuestionCircle[regular]\ Q.\ #1}\par\smallskip{\sffamily\bfseries\color{BFviolet}A.}\ },before skip=7pt,after skip=7pt}
+\newtcolorbox{BFoverview}{enhanced,colback=BFnavy!4,colframe=BFnavy!4,arc=2pt,left=10pt,right=10pt,top=7pt,bottom=7pt,fontupper=\itshape,before skip=4pt,after skip=8pt}
+\newtcolorbox{objectivesbox}{enhanced,breakable,colback=white,colframe=BFteal,boxrule=0.8pt,arc=3pt,left=8pt,right=8pt,top=6pt,bottom=6pt,fontupper=\small,
+  title={\sffamily\bfseries\faBullseye\ \ Learning objectives},coltitle=white,colbacktitle=BFteal,attach boxed title to top left={xshift=8pt,yshift=-8pt},boxed title style={arc=2pt,boxrule=0pt},top=12pt}
+\newtcolorbox{videobox}[1]{enhanced,breakable,colback=BFgray!5,colframe=BFgray!40,boxrule=0.6pt,arc=3pt,left=8pt,right=8pt,top=12pt,bottom=6pt,fontupper=\small,
+  title={\sffamily\bfseries\faYoutube\ \ In the lecture: #1},coltitle=white,colbacktitle=BFgray,attach boxed title to top left={xshift=8pt,yshift=-8pt},boxed title style={arc=2pt,boxrule=0pt}}
+\newtcolorbox{casestudy}[1]{enhanced,breakable,colback=BFamber!5,colframe=BFamber,boxrule=0.8pt,arc=3pt,left=9pt,right=9pt,top=12pt,bottom=7pt,fontupper=\small,
+  title={\sffamily\bfseries\faSearch\ \ Case study: #1},coltitle=white,colbacktitle=BFamber,attach boxed title to top left={xshift=8pt,yshift=-8pt},boxed title style={arc=2pt,boxrule=0pt},before skip=10pt,after skip=10pt}
+\newtcolorbox{goldenrules}{enhanced,breakable,colback=BFnavy!3,colframe=BFnavy,boxrule=1pt,arc=3pt,left=10pt,right=10pt,top=14pt,bottom=8pt,fontupper=\small,
+  title={\sffamily\bfseries\faStar\ \ Golden Rules --- Chapter Cheat Sheet},coltitle=white,colbacktitle=BFnavy,attach boxed title to top center={yshift=-9pt},boxed title style={arc=3pt,boxrule=0pt},before skip=12pt,after skip=10pt}
+
+% ---- TikZ infographic styles
+\tikzset{BFcard/.style={rectangle,rounded corners=5pt,line width=0.9pt,align=center,font=\sffamily\small,minimum height=1.25cm,inner sep=6pt,drop shadow={opacity=0.12,shadow xshift=1pt,shadow yshift=-1pt}},
+ BFlayer/.style={rectangle,rounded corners=4pt,line width=0.9pt,align=center,font=\sffamily\small,minimum height=0.78cm},
+ BFarrow/.style={-{Stealth[length=7pt,width=6pt]},line width=1.1pt,color=BFgray},
+ BFline/.style={line width=1pt},
+ BFedge/.style={font=\sffamily\scriptsize,text=BFgray,fill=white,inner sep=1.5pt}}
+
+% Unicode that LLM prose may contain
+\DeclareUnicodeCharacter{20B9}{\text{Rs.}\,}
+\DeclareUnicodeCharacter{00B0}{\ensuremath{^\circ}}
+\DeclareUnicodeCharacter{2192}{\ensuremath{\rightarrow}}
+\DeclareUnicodeCharacter{2190}{\ensuremath{\leftarrow}}
+\DeclareUnicodeCharacter{2248}{\ensuremath{\approx}}
+\DeclareUnicodeCharacter{2264}{\ensuremath{\le}}
+\DeclareUnicodeCharacter{2265}{\ensuremath{\ge}}
+\DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}
+\DeclareUnicodeCharacter{2713}{\checkmark}
+\DeclareUnicodeCharacter{2717}{\ensuremath{\times}}
+\DeclareUnicodeCharacter{2022}{\textbullet}
+\DeclareUnicodeCharacter{00A0}{~}
+\DeclareUnicodeCharacter{200B}{}
+\DeclareUnicodeCharacter{FE0F}{}
+
+% ---- this book
+\usepackage{bm}
+\DeclareUnicodeCharacter{2014}{---}
+\DeclareUnicodeCharacter{2013}{--}
+\DeclareUnicodeCharacter{2019}{'}
+\DeclareUnicodeCharacter{201C}{``}
+\DeclareUnicodeCharacter{201D}{''}
+\setlength{\emergencystretch}{3em}
+\newtcolorbox{eqbox}{enhanced,colback=BFblue!4,colframe=BFblue!40,boxrule=0.5pt,arc=2pt,left=8pt,right=8pt,top=2pt,bottom=4pt,before skip=8pt,after skip=8pt}
+\newcommand{\vlink}[2]{\href{https://youtu.be/\BFvid?t=#1}{\texttt{#2}}}
+\newcommand{\BFvid}{}

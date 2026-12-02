@@ -1,0 +1,379 @@
+\renewcommand{\BFvid}{nlnf8ASuEwI}
+\chapter{Privacy I: Data, Regulation and Text Anonymisation}\label{ch:6}
+
+\begin{BFoverview}
+Privacy is ``the ability of an individual to seclude themselves or withhold information about themselves, and thereby express themselves selectively'' --- the \emph{right to be left alone}. LLMs strain that right at every stage: pre-training absorbs public and semi-public text, fine-tuning and personalisation pull in ever more personal data, and the model stores what it learns in billions of parameters where no one can point to it, let alone delete it. This chapter opens the privacy part of the book. It maps the kinds of data that feed LLMs, the laws that govern them (GDPR, DPDP, HIPAA, the EU AI Act) and why those laws struggle with LLMs, real failures from Netflix to GPT-2, and classical table anonymisation. It then moves to text: PII masking, zero-shot sanitisation with BERT, self-disclosure detection and abstraction, inference attacks, and adversarial and lexicographic anonymisers that trade privacy against utility.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Classify data as non-personal, personal, PII or sensitive, and trace how each enters an LLM's training pipeline.
+\item Summarise GDPR, DPDP, HIPAA and the EU AI Act, and explain why consent, erasure, de-identification and transparency are hard for LLMs.
+\item Define and compute $k$-anonymity, $\ell$-diversity and $t$-closeness, and explain why they do not transfer to text.
+\item Compare redaction, PII placeholders and sanitisation on the privacy--utility trade-off, and describe zero-shot BERT sanitisation.
+\item Explain self-disclosure abstraction, attribute inference by LLMs, and adversarial and lexicographic anonymisation.
+\end{itemize}
+\end{objectivesbox}
+
+\begin{videobox}{Lec 06 --- Introduction to Privacy and Text Sanitization}
+Source lecture: \href{https://youtu.be/nlnf8ASuEwI}{\texttt{youtu.be/nlnf8ASuEwI}} (1:04:05). Each time opens the lecture where the section's material begins.\par\smallskip
+\begin{tabularx}{\linewidth}{@{}p{1.5cm}L@{}}
+\href{https://youtu.be/nlnf8ASuEwI?t=26}{\texttt{0:26}} & 1.\ What Is Privacy?\\
+\href{https://youtu.be/nlnf8ASuEwI?t=73}{\texttt{1:13}} & 2.\ Where LLM Training Data Comes From\\
+\href{https://youtu.be/nlnf8ASuEwI?t=428}{\texttt{7:08}} & 3.\ Kinds of Data and Their Risks\\
+\href{https://youtu.be/nlnf8ASuEwI?t=621}{\texttt{10:21}} & 4.\ Privacy Regulation: GDPR, DPDP, HIPAA and the EU AI Act\\
+\href{https://youtu.be/nlnf8ASuEwI?t=845}{\texttt{14:05}} & 5.\ Why Privacy Law Struggles with LLMs\\
+\href{https://youtu.be/nlnf8ASuEwI?t=1159}{\texttt{19:19}} & 6.\ Real-world Privacy Failures\\
+\href{https://youtu.be/nlnf8ASuEwI?t=1408}{\texttt{23:28}} & 7.\ Classical Anonymisation: $k$-Anonymity, $\ell$-Diversity, $t$-Closeness\\
+\href{https://youtu.be/nlnf8ASuEwI?t=1809}{\texttt{30:09}} & 8.\ From Tables to Text: PII-based Anonymisation\\
+\href{https://youtu.be/nlnf8ASuEwI?t=2085}{\texttt{34:45}} & 9.\ Zero-shot Text Sanitisation with BERT\\
+\href{https://youtu.be/nlnf8ASuEwI?t=2483}{\texttt{41:23}} & 10.\ Self-disclosure Detection and Abstraction\\
+\href{https://youtu.be/nlnf8ASuEwI?t=2947}{\texttt{49:07}} & 11.\ Inference Attacks and Adversarial Anonymisation\\
+\href{https://youtu.be/nlnf8ASuEwI?t=3344}{\texttt{55:44}} & 12.\ Joint Privacy--Utility Optimisation\\
+\href{https://youtu.be/nlnf8ASuEwI?t=3704}{\texttt{1:01:44}} & 13.\ Summary and Open Challenges\\
+\end{tabularx}
+\end{videobox}
+
+\section{What Is Privacy?}
+The textbook definition above frames privacy as \emph{selective} self-expression: you choose what to reveal and to whom. Throughout this part of the book we will ask whether the privacy notions that matter for LLMs still follow that definition. The lecture slides are deliberately verbose, so that they can be read on their own as a recap.
+
+\section{Where LLM Training Data Comes From}
+Before 2017, a model was trained on training data and tested on task-specific data (QA, image captioning and so on). After the Transformer came \textbf{foundation models}: one gigantic model trained on many modalities --- text, images, structured and unstructured data, 3-D images --- on top of which applications are built by fine-tuning for QA, sentiment analysis and other tasks.
+
+The data changes character along the training pipeline:
+\begin{itemize}
+\item \textbf{Pre-training} uses generic public data: Wikipedia dumps, news websites, blog posts, books and encyclopedias, research papers, multilingual web text.
+\item It also uses \textbf{semi-public} data: posts on Reddit, Twitter, Stack Overflow and Quora. They are public, but written by users, and reveal user characteristics --- writing style, identity, opinions.
+\item \textbf{Specialised and personalised} models use \textbf{centralised user data} stored in the cloud (email, photos, search history, Facebook clicks), and on-device models use even more personal data: geolocation, click history, sometimes voice, as with tools like Alexa.
+\end{itemize}
+Domain models go further still: patient data for a medical foundation model, biometric data for a biometric model, financial data for financial LLMs. These are private or semi-private, and their distribution is very different from public web text. Moving from pre-training to fine-tuning to personalisation, we leave ever more personal traces in the model.
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[s/.style={BFcard,text width=2.5cm,font=\sffamily\scriptsize,fill=#1!12,draw=#1}]
+\node[s=BFteal] (a) at (0,0) {\textbf{Pre-training}\\ public: Wikipedia, news, books, papers, web text};
+\node[s=BFamber] (b) at (3.2,0) {\textbf{Pre-training / IFT}\\ semi-public: Reddit, Twitter, Quora, Stack Overflow};
+\node[s=BFviolet] (c) at (6.4,0) {\textbf{Specialised models}\\ centralised user data: email, photos, search history, clicks};
+\node[s=BFred] (d) at (9.6,0) {\textbf{On-device personal models}\\ geolocation, click history, voice};
+\draw[BFarrow] (a)--(b); \draw[BFarrow] (b)--(c); \draw[BFarrow] (c)--(d);
+\draw[BFarrow,BFred,thick] (-1.2,-1.25) -- node[BFedge,below] {more personal data, more privacy risk} (10.8,-1.25);
+\end{tikzpicture}
+\end{adjustbox}
+\caption[Data along the LLM pipeline]{\textbf{Data along the LLM pipeline.} Each step towards personalisation brings in more personal data.}\label{fig:6-pipeline}
+\end{figure}
+
+\section{Kinds of Data and Their Risks}
+Our traces --- likes and dislikes, YouTube uploads, audio devices, location trackers, browser and purchase histories (Amazon, Flipkart), messages and posts --- fall into three buckets:
+\begin{itemize}
+\item \textbf{Behavioural} data: likes, dislikes and other activity on social media.
+\item \textbf{Identifiable} data: name and address, as typed on Amazon for a delivery --- after which nobody knows how it is used.
+\item \textbf{Sensitive} data: private information that may not reveal your identity but, if revealed, can be used to discriminate against you. A disclosed disease may affect an insurance claim.
+\end{itemize}
+
+\begin{table}[htbp]\centering\small
+\caption[Benefits and misuses of personal data]{\textbf{Benefits and misuses of personal data}, from the lecture.}\label{tab:6-uses}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.24\linewidth}LL@{}}
+\toprule
+\textsf{\textbf{Data}} & \textsf{\textbf{Beneficial uses}} & \textsf{\textbf{Misuses}}\\
+\midrule
+Location & navigation, disaster response & tracking journalists, personal surveillance\\
+Healthcare, biometric & clinical research, early disease detection & insurance discrimination, employer screening\\
+Behavioural, social & fraud detection, public health & voter manipulation, social credit scoring\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Across the whole universe of data there are four kinds (Figure~\ref{fig:6-spectrum}): \textbf{non-personal} data (statistics, sensor data, weather data); \textbf{personal} data that is not PII (an IP address, an email address); \textbf{personally identifiable information (PII)}, such as a social security number or an Aadhaar number; and \textbf{sensitive} data such as health information, racial origin, sexual orientation and biometrics. Data is the major ingredient through which private information leaks.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{chapters/06_privacy-1-anonymisation/figures/info_spectrum.jpg}
+\caption[The data spectrum]{\textbf{The data spectrum}, from non-personal data to sensitive data.}\label{fig:6-spectrum}
+\end{figure}
+
+\section{Privacy Regulation: GDPR, DPDP, HIPAA and the EU AI Act}
+Countries began writing AI and data regulation long before LLMs. Four acts matter most to anyone designing an LLM:
+\begin{itemize}
+\item \textbf{GDPR} (General Data Protection Regulation), introduced by the European Union in 2018 and perhaps the most influential privacy law, because it applies to any organisation processing the personal data of EU residents, not just organisations in Europe. Its principles include lawful processing, user consent, data minimisation, transparency and individual rights over personal data. For LLM developers, collecting and using personal information for training must have a valid legal basis and respect users' privacy rights.
+\item \textbf{DPDP} (Digital Personal Data Protection) Act, India, 2023: a comprehensive law on collecting and processing digital personal data which, like GDPR, emphasises consent, purpose limitation, security safeguards and accountability.
+\item \textbf{HIPAA} (Health Insurance Portability and Accountability Act), in effect in the US since 1996, protecting \emph{protected health information} (PHI). It matters for medical chatbots, clinical assistants and automated medical summarisation.
+\item The \textbf{EU AI Act}, 2024, the world's first comprehensive regulation of AI itself rather than privacy alone. It classifies AI systems by risk and places extra obligations on developers of general-purpose AI models, including LLMs: transparency, documentation, governance and risk management.
+\end{itemize}
+
+\begin{lessonbox}{Two layers of compliance}
+Privacy and AI are no longer governed by isolated rules. An LLM developer must comply with privacy law (GDPR, DPDP, HIPAA) and, at the same time, with AI-specific requirements such as the EU AI Act.
+\end{lessonbox}
+
+\section{Why Privacy Law Struggles with LLMs}
+These acts were designed for traditional ML systems whose data sits in a database of rows and columns, where adding or deleting a record is easy. An LLM absorbs information into billions of parameters, and no one knows where or how a particular datum is stored.
+
+\begin{table}[htbp]\centering\small
+\caption[Privacy principles challenged by LLMs]{\textbf{Privacy principles challenged by LLMs}, after the lecture slide.}\label{tab:6-principles}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.2\linewidth}>{\raggedright\arraybackslash}p{0.24\linewidth}L@{}}
+\toprule
+\textsf{\textbf{Principle}} & \textsf{\textbf{Legal basis}} & \textsf{\textbf{The LLM challenge}}\\
+\midrule
+Consent and purpose limitation & GDPR Arts.\ 6, 7; DPDP Sections 4--6 & Can we legally train on this data for this purpose? Web-scale corpora often lack clear consent. A patient's record given for treatment is not obviously usable to train an LLM.\\
+Right to erasure (``to be forgotten'') & GDPR Art.\ 17; DPDP Section 12(3) & Deleting a row is easy; deleting a person from a trained model is not. Unlearning is not theoretically guaranteed, and retraining for each request is too costly.\\
+De-identification and re-identification & HIPAA Safe Harbor, Section 164.514 & Is redaction enough? A model can reconstruct or re-identify supposedly anonymous information.\\
+Transparency and data provenance & EU AI Act Art.\ 53(1)(d) & Explain what the model was trained on, how and why --- hard for trillions of parameters and internet-scale data.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{casestudy}{Re-identification without any PII}
+Replace ``John Smith, 45'' with a tag and a perturbed age, and the record looks protected. But consider ``a female neurosurgeon from a small town in UP who received an award in 2023''. There is no PII at all, yet so few people match those cues that an LLM, which is extremely good at combining sources and inferring, can easily name her.
+\end{casestudy}
+
+In short, traditional privacy laws were designed for databases, while LLMs learn statistical representations of data, which creates new problems of consent, deletion, anonymity and transparency. A 2023 Stanford study graded foundation-model providers on draft-EU-AI-Act requirements, scoring each from 1 to 4 on several axes, including \emph{data sources}, \emph{data governance} and \emph{copyrighted data}. In the lecture's reading of the table, GPT-4 scored 1/4 on data sources and 2/4 on data governance, while LLaMA scored 4/4 on data sources.
+
+\section{Real-world Privacy Failures}
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{chapters/06_privacy-1-anonymisation/figures/slide_1325.jpg}
+\caption[De-anonymising the Netflix Prize data]{\textbf{De-anonymising the Netflix Prize data.} Netflix released 100{,}240{,}507 ``anonymised'' ratings on 17{,}770 titles in 2006; linking them with public IMDb ratings re-identified users (Narayanan and Shmatikov, IEEE S\&P 2008). (Lecture slide at \vlink{1325}{22:05}.)}\label{fig:6-netflix}
+\end{figure}
+
+\begin{itemize}
+\item \textbf{Netflix, 2006.} Netflix released anonymised data for a public contest to improve its recommender. Researchers showed that cross-linking it with IMDb data revealed the names of users who had rated movies on Netflix. (The lecture dates the paper 2009; it appeared at IEEE S\&P 2008.) If you claim your model is private, nobody knows whether it actually is.
+\item \textbf{GPT-2 memorisation.} Nicholas Carlini (then at Google, now at Anthropic) and colleagues showed at USENIX Security 2021 that simple prompts recovered text verbatim from GPT-2's unknown training data --- URLs, phone numbers, identifiers --- and verified with GPT-2's authors that the strings were in the training set. The lecture's slide quotes a later study estimating that at least 0.1\% of GPT-2's generations contain long verbatim copies of training text. Chapter~\ref{ch:7} studies such attacks in detail.
+\item \textbf{Italy and ChatGPT.} The Italian data protection authority (the Garante) temporarily banned ChatGPT and later fined OpenAI 15 million euros for violating GDPR provisions, including its transparency articles.
+\end{itemize}
+
+\section{Classical Anonymisation: $k$-Anonymity, $\ell$-Diversity, $t$-Closeness}
+Traditional database privacy assumes a table: rows are individuals, columns are attributes. Some attributes are \textbf{quasi-identifiers} --- not PII on their own (age, sex, city), but identifying in combination --- and some are \textbf{sensitive} (disease). The goal is that quasi-identifiers should not reveal sensitive values.
+
+\subsection{$k$-anonymity}
+\begin{definitionbox}{$k$-anonymity}
+A dataset is $k$-anonymous if each individual cannot be distinguished from at least $k-1$ other individuals with respect to the quasi-identifiers. Rows with identical quasi-identifiers form an \textbf{equivalence class}.
+\end{definitionbox}
+In the lecture's example every row is unique in its quasi-identifiers (16, male, Rotterdam, viral infection; 18, male, Rotterdam, heart-related; \dots). Replacing exact ages with ranges ($\le 20$, 20--30) creates equivalence classes; the first class has three rows ($k=3$ for that class, so each row hides among $k-1=2$ others), and the smallest class has two, making the table 2-anonymous.
+
+\begin{table}[htbp]\centering\scriptsize
+\caption[Generalising ages to make a table 2-anonymous]{\textbf{Generalising ages to make a table 2-anonymous} (lecture example). Shading marks equivalence classes of the quasi-identifiers (age, sex, city).}\label{tab:6-kanon}
+\begin{tabular}{@{}rrlll@{\hspace{14pt}}rlll@{}}
+\toprule
+\multicolumn{5}{c}{\textsf{\textbf{Original}}} & \multicolumn{4}{c}{\textsf{\textbf{2-anonymous}}}\\
+\cmidrule(r){1-5}\cmidrule(l){6-9}
+Nr & Age & Sex & City & Disease & Age & Sex & City & Disease\\
+\midrule
+\rowcolor{BFamber!15} 1 & 16 & Male & Rotterdam & Viral infection & $\le$20 & Male & Rotterdam & Viral infection\\
+\rowcolor{BFamber!15} 2 & 18 & Male & Rotterdam & Heart-related & $\le$20 & Male & Rotterdam & Heart-related\\
+\rowcolor{BFamber!15} 3 & 19 & Male & Rotterdam & Cancer & $\le$20 & Male & Rotterdam & Cancer\\
+\rowcolor{BFteal!15} 4 & 22 & Female & Rotterdam & Viral infection & 20--30 & Female & Rotterdam & Viral infection\\
+\rowcolor{BFnavy!10} 5 & 22 & Male & Zwolle & No illness & 20--30 & Male & Zwolle & No illness\\
+\rowcolor{BFnavy!10} 6 & 23 & Male & Zwolle & Tuberculosis & 20--30 & Male & Zwolle & Tuberculosis\\
+\rowcolor{BFnavy!10} 7 & 24 & Male & Zwolle & Heart-related & 20--30 & Male & Zwolle & Heart-related\\
+\rowcolor{BFred!12} 8 & 25 & Female & Utrecht & Cancer & 20--30 & Female & Utrecht & Cancer\\
+\rowcolor{BFteal!15} 9 & 26 & Female & Rotterdam & Heart-related & 20--30 & Female & Rotterdam & Heart-related\\
+\rowcolor{BFred!12} 10 & 28 & Female & Utrecht & Tuberculosis & 20--30 & Female & Utrecht & Tuberculosis\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+$k$-anonymity does not guarantee privacy. If everyone in an equivalence class shares the same sensitive value, knowing that someone is in the class --- say, a female from Rotterdam aged 20--30 who took part --- reveals their disease without identifying their row.
+
+\subsection{$\ell$-diversity}
+\begin{definitionbox}{$\ell$-diversity}
+Every combination of quasi-identifiers (every equivalence class) must contain at least $\ell$ different values of the sensitive attribute.
+\end{definitionbox}
+Generalising further --- for instance suppressing the city --- merges classes so that each holds at least two distinct diseases ($\ell=2$). But if the distribution of sensitive values in a class is very different from the distribution in the whole dataset, an attacker can still infer things.
+
+\subsection{$t$-closeness}
+\begin{definitionbox}{$t$-closeness}
+A dataset satisfies $t$-closeness if, in every equivalence class, the distribution $P$ of the sensitive attribute differs from the distribution $Q$ over the whole dataset by no more than a threshold $t$. The lecture measures the difference with the earth mover's distance, which for unordered categories is half the $L_1$ distance:
+\begin{equation}
+\mathrm{EMD}(P,Q) = \tfrac12\sum_i |P_i - Q_i| .
+\end{equation}
+\end{definitionbox}
+
+\begin{table}[htbp]\centering\small
+\caption[A $t$-closeness check]{\textbf{A $t$-closeness check} for the slide's ``green'' equivalence class.}\label{tab:6-tclose}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textsf{\textbf{Disease}} & \textsf{\textbf{Overall}} & \textsf{\textbf{Green class}} & $|P_i-Q_i|$\\
+\midrule
+Viral infection & 30\% & 50\% & 0.2\\
+Cancer & 20\% & 50\% & 0.3\\
+Heart-related & 20\% & 0\% & 0.2\\
+No illness & 10\% & 0\% & 0.1\\
+Tuberculosis & 10\% & 0\% & 0.1\\
+\midrule
+\multicolumn{3}{l}{$\mathrm{EMD}=\frac12(0.2+0.3+0.2+0.1+0.1)$} & $0.45$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{notebox}{A slip on the slide}
+The slide's ``overall'' column sums to 90\%, and its working, $\frac12(0.2+0.2+0.2+0.1+0.1)=0.4$, treats the cancer difference as 0.2. With the values as shown the distance is 0.45; it would be 0.4 if cancer were 30\% overall. Either way the conclusion has the same form: the class satisfies $t$-closeness for $t$ at or above the distance, and fails it for any smaller $t$.
+\end{notebox}
+
+\section{From Tables to Text: PII-based Anonymisation}
+LLMs break the assumptions of classical privacy. In a table, private data lives in fields one can point to. With LLMs it is spread across the \emph{unstructured training text} (web pages, forum posts, books), the \emph{weights} that memorise it (and are not interpretable), and the \emph{prompts} users send at inference time, which are not part of the training data at all.
+
+The basic text technique is \textbf{PII-based anonymisation}. PIIs are mostly named entities, so run named-entity recognition and replace each entity with a placeholder: \emph{John Smith} $\to$ \texttt{[PERSON]}, a date of birth $\to$ \texttt{[DATE]}, an address $\to$ \texttt{[ADDRESS]}.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{chapters/06_privacy-1-anonymisation/figures/slide_1910.jpg}
+\caption[PII masking with NER]{\textbf{PII masking with NER}: names, dates, addresses, phone numbers and emails in a patient record are replaced by typed placeholders. (Lecture slide at \vlink{1910}{31:50}.)}\label{fig:6-pii}
+\end{figure}
+
+It has two problems.
+\begin{enumerate}
+\item \textbf{The text becomes unnatural and loses utility.} ``Sarah went to Berlin on March 3rd to meet Tom at Siemens'' becomes a string of markers that is barely readable; context is lost, and summarisation, translation, sentiment analysis and other downstream tasks degrade.
+\item \textbf{Residual profiling risk.} Even with every named entity masked, writing style and vocabulary, domain-specific jargon, implicit locations (local food, flooded tracks in the monsoon $\to$ Mumbai) and sentiment and opinion patterns remain, and still leak location and occupation.
+\end{enumerate}
+
+\begin{warningbox}{The privacy--utility trade-off}
+The more private you make the data by removing PII and other entities, the more utility you lose on downstream tasks. Every method in this part of the book sits somewhere on that trade-off.
+\end{warningbox}
+
+Three operations can be distinguished:
+\begin{itemize}
+\item \textbf{Redaction} removes sensitive spans entirely: ``John lives in Delhi'' $\to$ ``[REDACTED] lives in [REDACTED]''.
+\item \textbf{PII-based anonymisation} replaces each identifier with a typed placeholder: ``[PERSON] lives in [LOC]''.
+\item \textbf{Sanitisation} transforms the sensitive content while keeping the text useful: ``Michael lives in Mumbai''. Sanitisation is the umbrella goal --- private \emph{and} usable text; ``a sanitiser that destroys utility is just an expensive redactor.'' Replacements must be chosen carefully, though.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.72\linewidth,height=5cm,xmin=0,xmax=10,ymin=0,ymax=10,axis lines=left,xtick=\empty,ytick=\empty,
+ xlabel={utility preserved},ylabel={privacy strength},label style={font=\sffamily\scriptsize}]
+\addplot[only marks,mark=*,mark size=3pt,BFred] coordinates {(1,9)}; \node[font=\sffamily\scriptsize,anchor=west] at (axis cs:1.3,9) {full redaction};
+\addplot[only marks,mark=*,mark size=3pt,BFamber] coordinates {(4.5,5.5)}; \node[font=\sffamily\scriptsize,anchor=west] at (axis cs:4.8,5.5) {PII placeholders ([NAME], [LOC])};
+\addplot[only marks,mark=*,mark size=3pt,BFgray] coordinates {(9,1)}; \node[font=\sffamily\scriptsize,anchor=east] at (axis cs:8.7,1) {original text};
+\addplot[only marks,mark=*,mark size=3pt,BFteal] coordinates {(8.5,8.5)}; \node[font=\sffamily\scriptsize,anchor=east,align=right] at (axis cs:8.2,8.5) {sanitisation with\\ LLM substitution};
+\end{axis}
+\end{tikzpicture}
+\caption[The privacy--utility trade-off in text]{\textbf{The privacy--utility trade-off in text}, a qualitative redrawing of the lecture's chart: redaction maximises privacy at the cost of utility, the original text the reverse, and sanitisation aims for both.}\label{fig:6-tradeoff}
+\end{figure}
+
+\section{Zero-shot Text Sanitisation with BERT}
+\textbf{Zero-shot text sanitisation (ZSTS)} (Albanese et al., 2023) starts from an observation: a pre-trained LM already knows which words are unusual in context. If the model gives a token very low probability, that token was rare in the training data --- and private information is rare. \emph{Unusual} $\Rightarrow$ \emph{informative} $\Rightarrow$ \emph{sensitive}. BERT, which gives a probability for every token, suffices:
+\begin{enumerate}
+\item \textbf{Mask}: use BERT to estimate the probability of each word in context; a multi-token span's probability is the product of its tokens' probabilities.
+\item \textbf{Redact}: flag words whose probability falls below a privacy threshold $p$.
+\item \textbf{Generate}: for each flagged word, ask BERT for the top-$k$ candidates at that position; keep the $q$ candidates whose embeddings lie within a distance $s$ of the original and pick one at random. If none lies within $s$, remove the word. Numbers are replaced by random digits of the same length.
+\end{enumerate}
+No pre-training, fine-tuning or domain-specific data is needed.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.72\linewidth,height=4.4cm,ymode=log,log origin=infty,ymin=0.0005,ymax=0.2,bar width=16pt,
+ symbolic x coords={My,name,is,John,Smith},xtick={My,name,is,John,Smith},bar shift=0pt,ylabel={BERT probability (log)},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords,nodes near coords style={font=\sffamily\scriptsize},point meta=rawy,axis lines*=left]
+\addplot[fill=BFteal!60,draw=BFteal] coordinates {(My,0.03) (name,0.07) (is,0.05)};
+\addplot[fill=BFred!70,draw=BFred] coordinates {(John,0.004) (Smith,0.001)};
+\draw[BFamber,very thick,dashed] ({rel axis cs:0,0}|-{axis cs:My,0.01}) -- ({rel axis cs:1,0}|-{axis cs:My,0.01});
+\node[font=\sffamily\scriptsize\bfseries,BFamber,anchor=south west] at (axis cs:is,0.011) {threshold $p=0.01$};
+\end{axis}
+\end{tikzpicture}
+\caption[ZSTS on ``My name is John Smith'']{\textbf{ZSTS on ``My name is John Smith''}, with the probabilities from the lecture's example. \emph{John} (0.004) and \emph{Smith} (0.001) fall below $p=0.01$ and are replaced by embedding-similar candidates, giving ``My name is David Williams''.}\label{fig:6-zsts}
+\end{figure}
+
+ZSTS was compared with two largely rule-based baselines, Microsoft Presidio (open-source PII detection combining rules, patterns and NER) and Google's Data Loss Prevention service, on the Action-Based Conversation Dataset (over 10k human-to-human dialogues; PII types include customer name, username, email, phone number, account ID, order ID, street address and zip code). Raising $p$ flags more tokens: \textbf{recall rises and precision falls}. The authors report good privacy and good utility on sentiment analysis, topic modelling and QA.
+
+\begin{warningbox}{Limitations of ZSTS}
+Computing a probability for every token is slow. And numeric substitution with random digits of the same length breaks meaning: ``born in 1990, age 33 in 2023'' can become ``born in 4715, age 87 in 6204''; an age of 42 can become 104.
+\end{warningbox}
+
+\section{Self-disclosure Detection and Abstraction}
+\textbf{Self-disclosure} leaks privacy with no PII at all: ``my husband and I vote for different parties'' reveals a relationship and the user's gender. Public, searchable posts like this enable profiling and harassment. An ACL 2024 study defined 19 categories of self-disclosure --- location (``I am in the UK''), age (``I am 23''), relationship status, gender, pets, health, family, occupation and more --- and annotated 2.4k Reddit posts at the level of \emph{phrases}: in ``I live in the US'', the whole phrase is marked, not just \emph{US}.
+
+\textbf{Detection} is span detection. Fine-tuned encoder-only models (RoBERTa and DeBERTa-v3 --- still useful in 2024) beat a prompted GPT-4 across categories, despite GPT-4's size.
+
+\textbf{Abstraction} then rewrites the span less specifically: ``I live in New Mexico'' $\to$ ``I live in the southwest of the United States'', or ``I reside in a state bordering Mexico'', or ``I'm currently living in a state known for its desert landscape''. The training data was generated by GPT-3.5 with chain-of-thought and checked by human annotators; a LLaMA-2-7B model was then fine-tuned with LoRA.
+
+\begin{table}[htbp]\centering\small
+\caption[Training set-ups for self-disclosure abstraction]{\textbf{Training set-ups for self-disclosure abstraction}: three ways to produce three abstractions, each in three prompt formats.}\label{tab:6-abstr}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.24\linewidth}L@{}}
+\toprule
+Sampling & sample three abstractions separately from the model's distribution\\
+End-to-end & produce all three abstractions in a single pass\\
+Iterative & produce one abstraction, feed it back, produce the next, and so on\\
+\midrule
+Formats & special-token format; instruction format; instruction with thoughts\\
+Evaluation & BLEU and ROUGE against the GPT-3.5 references, a diversity score over the three outputs, and human ranking\\
+Best & \textbf{end-to-end with instructions}, on automatic and human evaluation\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Inference Attacks and Adversarial Anonymisation}
+Even after detecting and abstracting self-disclosures, an LLM can still \emph{infer}. Take: ``Kids today have Spotify, but they will never know the stress of manually rewinding a cassette tape with a Nataraj pencil. Anyway, back to fighting with the HR portal to submit my investment proofs.'' There is no PII and no self-disclosure. Yet the Nataraj pencil and investment proofs suggest an Indian; the HR portal, a salaried corporate employee; the childhood memories, an age of 30--40. An ICLR 2024 study (Staab et al.) showed that models such as LLaMA-2 (7B, 13B) and GPT infer gender, location, age, education and other attributes very accurately.
+
+LLMs are good at inferring --- and also good at rewriting text so that inference becomes hard. \textbf{Adversarial anonymisation} (ICLR 2025) plays the two against each other: an \textbf{inference model} $M_{\text{inf}}$ tries to infer sensitive attributes and reports which cues gave them away; an \textbf{anonymiser} $M_{\text{anon}}$ uses that feedback to rewrite the text, removing the cues while preserving meaning; repeat.
+
+\begin{casestudy}{Three rounds of adversarial anonymisation}
+\textbf{Round 0.} ``Just got my offer letter from Goldman, starting the analyst program in New York City this July, finally done with dorm life at Penn.'' $\to$ The attacker: an offer letter, an analyst program starting in July and dorm life at Penn strongly suggest a graduating undergraduate, age about 22.\\
+\textbf{Round 1.} ``Just got my offer letter, starting a new program in a major city this summer, finally done with student housing.'' $\to$ Still suggests a graduating student moving to a first job, likely 21--23.\\
+\textbf{Round 2.} ``Excited about a new chapter, starting a new role this summer and moving out of my old place.'' $\to$ No reliable cues remain; it could be any career transition at any stage.
+\end{casestudy}
+
+Plotting \emph{adversarial accuracy} (how often the attacker infers correctly; lower means more private) against utility, the un-sanitised text has high utility and high adversarial accuracy. Each round moves a model such as Mistral leftwards (more private) --- but also downwards: utility is not preserved.
+
+\section{Joint Privacy--Utility Optimisation}
+The fix is a third model. An ACL paper uses three LLMs: an \textbf{attacker} (privacy evaluator), a \textbf{utility evaluator}, and a \textbf{rewriter}. It casts the problem as \textbf{lexicographic optimisation}, a multi-objective method that ranks objectives by priority: first satisfy the primary objective (privacy, to a threshold $T$), then improve the secondary objective (utility) while holding the primary one fixed. While privacy is below the threshold, keep anonymising; once it is reached, optimise utility.
+
+The models are fine-tuned with ground truth. Since the true entity is known, the privacy criterion is its \emph{rank} in the model's predicted distribution: replace \emph{Tanmoy} with \emph{Max}, check where \emph{Tanmoy} ranks, and keep training until the rank falls below a threshold. Utility is the downstream task: in topic classification (tennis vs.\ football), replacing \emph{Pel\'e} with \emph{Tanmoy} destroys the football signal, while replacing \emph{Pel\'e} with \emph{Maradona} preserves it. Metrics are \textbf{attack success rate} (ASR) at inferring identity from the anonymised text and the \textbf{confidence score} for the ground truth (both lower is better), plus task precision, recall, F1 and loss. Applied to Mixtral, LLaMA and GPT, the method gave gains, with Mixtral the best.
+
+\section{Summary and Open Challenges}
+\begin{table}[htbp]\centering\small
+\caption[Text anonymisation methods compared]{\textbf{Text anonymisation methods compared}, as summarised at the end of the lecture.}\label{tab:6-summary}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.27\linewidth}LL@{}}
+\toprule
+\textsf{\textbf{Method}} & \textsf{\textbf{Strength}} & \textsf{\textbf{Weakness}}\\
+\midrule
+Rule-based NER replacement & fast, well understood & misses anything outside the entity list\\
+Zero-shot LM substitution (ZSTS) & no fine-tuning needed & weak on spans and numeric values; slow\\
+Self-disclosure detection + abstraction & catches leaks beyond PII & abstraction reduces utility\\
+Adversarial anonymisation & strong privacy against inference & utility compromised\\
+Joint privacy--utility optimiser & effective on both axes & more models, more cost\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Open challenges: there is \textbf{no formal guarantee} for LLM text anonymisation comparable to $k$-anonymity or $\ell$-diversity; \textbf{yesterday's anonymisation is tomorrow's leak}, as models get better at inference; \textbf{latency and cost}; and, most important, almost \textbf{no research on multilingual privacy} --- whether inference becomes easier or harder across languages is unknown (a good course project). The next chapters cover attacks --- memorisation, membership inference, prompt and in-context leakage, prompt injection --- and then defences.
+
+\section*{Questions and Answers}
+\begin{qabox}{Why is an IP address personal data but not PII?}
+It relates to a person but does not by itself identify them in the way an SSN or Aadhaar number does. Combined with other data, though, it can become identifying --- like a quasi-identifier.
+\end{qabox}
+\begin{qabox}{Why can't we just delete a person's data from an LLM?}
+The data is not stored in any locatable place; it is spread through the parameters. Unlearning offers no theoretical guarantee, indirect leakage may remain, and retraining from scratch for each request is prohibitively expensive.
+\end{qabox}
+\begin{qabox}{Why do fine-tuned RoBERTa and DeBERTa beat GPT-4 at finding self-disclosures?}
+Self-disclosure detection is a span-detection task; encoder models fine-tuned on the annotated spans learn the precise boundaries and categories, whereas a prompted generative model is not trained for that labelling.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item LLMs ingest ever more personal data as they move from pre-training to personalisation.
+\item GDPR, DPDP, HIPAA and the EU AI Act all apply, but assume deletable, traceable records that LLMs do not have.
+\item $k$-anonymity, $\ell$-diversity and $t$-closeness protect tables; text breaks their assumptions.
+\item PII masking hurts utility and still leaks through style and context; sanitisation aims for privacy \emph{and} utility.
+\item LLMs infer private attributes from innocuous text; adversarial and lexicographic anonymisers fight inference with inference.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Privacy is the right to reveal selectively.
+\item No PII does not mean no privacy risk.
+\item More privacy usually means less utility: measure both.
+\item Unusual tokens are informative, and informative tokens are often sensitive.
+\item Yesterday's anonymisation is tomorrow's leak.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item In Table~\ref{tab:6-kanon}, list the equivalence classes of the 2-anonymous table and the value of $k$ for each. Is the table 3-anonymous?
+\item Is the 2-anonymous table 2-diverse? Justify.
+\item Recompute the $t$-closeness distance of Table~\ref{tab:6-tclose} assuming cancer is 30\% overall.
+\item In ZSTS with threshold $p=0.01$, a two-token surname has token probabilities 0.2 and 0.03. Is it flagged?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $\{1,2,3\}$ ($k=3$), $\{4,9\}$ ($k=2$), $\{5,6,7\}$ ($k=3$), $\{8,10\}$ ($k=2$). The smallest class has two rows, so it is 2-anonymous but not 3-anonymous.
+\item Yes: each class has at least two distinct diseases --- $\{1,2,3\}$ three, $\{4,9\}$ two, $\{5,6,7\}$ three, $\{8,10\}$ two.
+\item $\frac12(0.2+0.2+0.2+0.1+0.1)=0.4$, the slide's value.
+\item The span's probability is $0.2\times0.03=0.006<0.01$, so yes.
+\end{enumerate}

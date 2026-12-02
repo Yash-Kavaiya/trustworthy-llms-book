@@ -1,0 +1,60 @@
+\begin{titlepage}
+\AddToShipoutPictureBG*{\put(0,0){\includegraphics[width=\paperwidth,height=\paperheight]{cover.png}}}
+\null
+\end{titlepage}
+\begin{titlepage}\centering\sffamily
+\vspace*{2.2cm}
+{\fontsize{32}{36}\selectfont\bfseries\color{BFnavy} Trustworthy LLMs\par}\vspace{8pt}
+{\Large\color{BFteal}\bfseries The Complete Course\par}\vspace{14pt}
+{\normalsize\color{BFgray} Privacy, security and robustness, bias and fairness, watermarking,\\ uncertainty, hallucination and interpretability of large language models\par}\vspace{22pt}
+\begin{tikzpicture}[tag/.style={rounded corners=3pt,fill=#1!12,draw=#1,text=#1,font=\sffamily\bfseries\small,minimum width=2.2cm,minimum height=0.8cm}]
+\node[tag=BFteal] at (0,0) {Measure}; \node[tag=BFblue] at (2.7,0) {Attack}; \node[tag=BFamber] at (5.4,0) {Defend}; \node[tag=BFviolet] at (8.1,0) {Explain};
+\end{tikzpicture}\par\vspace{10pt}
+{\small\color{BFgray} How to tell when a language model can be trusted, how it fails, and what we can do about it\par}
+\vfill
+{\Large\bfseries Yash Kavaiya\par}\vspace{1.4cm}
+{\footnotesize\color{BFgray} A study book based on the public lecture series ``Trustworthy LLMs''\\ by the LCS2 group, Indian Institute of Technology Delhi\\ \url{%%PL%%}\par}
+\end{titlepage}
+\thispagestyle{empty}
+{\small\null\vfill
+\textbf{Trustworthy LLMs --- The Complete Course}\par
+Written by Yash Kavaiya.\par\medskip
+This is an independent study book derived from the public video lectures of the course \emph{Trustworthy LLMs}, offered by the Laboratory for Computational Social Systems (LCS2) at the Indian Institute of Technology Delhi and published on the LCS2 YouTube channel (\url{%%PL%%}). The lecture content, the research it surveys and the slides reproduced in this book belong to their original authors and instructors. Any errors introduced in turning the spoken lectures into a book are the author's.\par\medskip
+Typeset with \LaTeX{} (TeX Gyre Termes and Heros). Diagrams drawn with TikZ and PGFPlots.\par}
+\clearpage
+\chapter*{About This Book}\markboth{About This Book}{}
+Large language models now draft legal notes, answer patients' questions, write code and act as agents on our behalf. Whether they are \emph{accurate} is only part of the story; the harder question is whether they can be \emph{trusted}. Can a model leak the private data it was trained on? Can an attacker talk it out of its safety training? Does it treat different groups of people fairly? Can we tell machine-written text from human text? Does the model know when it does not know, and why does it make things up? And when it does something, can we look inside and find out why?
+
+This book follows the course \textbf{Trustworthy LLMs} from the \textbf{LCS2} group at \textbf{IIT Delhi} lecture by lecture, and organises it into nine parts: the foundations of language models and Transformers, privacy, security and robustness, bias and fairness, watermarking, uncertainty, hallucination, interpretability, and a closing wrap-up.
+
+\section*{Credits}
+The course and every idea taught in it come from its instructors. As introduced in the course trailer, the instructors are \textbf{Tanmoy Chakraborty} (IIT Delhi), who leads the course, \textbf{Mausam} (IIT Delhi), \textbf{Sourish Dasgupta} (DA-IICT), and \textbf{Dinesh Raghu}, \textbf{Gaurav Pandey} and \textbf{Yatin Nandwani} (IBM Research). The causal-abstraction lecture (Lec~27, Chapter~26) is given by \textbf{Anwoy Chatterjee}, a PhD student in LCS2. Each chapter names the lecture it is built from and links back to it. The research papers the lectures discuss are credited to their authors in the text wherever the lecture names them. This book is a study companion and does not replace the lectures; watch them.
+
+\section*{What is in the playlist, and what is not}
+The playlist contains a short course trailer and the lectures \textbf{Lec~01--09 and Lec~11--28}. \textbf{Lecture~10} (the second Security and Robustness lecture) and \textbf{Lecture~29} were not in the public playlist when this book was written, so they are not covered. Chapter~0 is the trailer; Chapters~1--9 are Lectures~1--9, and Chapters~10--27 are Lectures~11--28, with one exception. The playlist places Lec~26 before Lec~25, and their content agrees with that order: Lec~26 (titled ``Circuits in LLMs'') introduces itself as the second interpretability lecture and covers lenses, patching and the residual stream, while Lec~25 (titled ``Interpretability -- II'') opens with a ``Part~3'' slide and covers circuits. This book follows the content, so Chapter~24 is Lec~26 and Chapter~25 is Lec~25, and the chapter titles describe what each lecture actually teaches.
+
+\section*{How each chapter is organised}
+\begin{itemize}
+\item An \textbf{overview}, \textbf{learning objectives} and an \textbf{In the lecture} box whose timestamps open the source video where each section's material begins.
+\item \textbf{Teaching sections} with \textbf{bold key terms}, equations set in full, TikZ diagrams, comparison tables, charts drawn only from numbers stated in the lecture, illustrations and selected lecture slides.
+\item \textbf{Questions and answers} in the style of an exam or interview, \textbf{key takeaways}, a \textbf{Golden Rules} cheat sheet and \textbf{exercises with solutions}.
+\end{itemize}
+\section*{Reading the callouts}
+\begin{definitionbox}{Term}A term being pinned down, or the load-bearing idea of a section.\end{definitionbox}
+\begin{tipbox}{Insight}A framing, mental model or piece of practical advice worth carrying forward.\end{tipbox}
+\begin{warningbox}{Trap}A common mistake, a failure mode or an attack surface.\end{warningbox}
+\begin{lessonbox}{Result}The conclusion drawn from an example or experiment.\end{lessonbox}
+\begin{notebox}{Aside}Context, history or a pointer to the literature.\end{notebox}
+\begin{qabox}{A question an examiner would ask}The answer, grounded in the lecture.\end{qabox}
+
+\section*{Sources and caption notes}
+Every chapter was written from the \emph{full} transcript of its lecture, read from start to finish with nothing sampled. The lectures are delivered in English; none has human-written subtitles, so the transcripts are YouTube's \textbf{automatic English captions} of the original audio. Automatic captions mishear names and technical terms (an instructor's name, a model name, a paper title), so names were checked against the slides on screen, and equations were checked against the slides rather than the spoken words. Numbers quoted in the text were checked against the transcript; where the captions and the slide disagreed, the slide was preferred. Slides are reproduced with the lecturer's webcam inset and the institutional footer removed.
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}rllLr@{}}\toprule
+\textbf{Ch.} & \textbf{Lecture} & \textbf{Length} & \textbf{Transcript source} & \textbf{Slides}\\\midrule
+%%SOURCES%%
+\bottomrule
+\end{tabularx}\end{center}
+\tableofcontents
+\listoffigures
+\listoftables

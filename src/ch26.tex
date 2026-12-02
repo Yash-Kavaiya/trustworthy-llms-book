@@ -1,0 +1,451 @@
+\chapter{Interpretability IV: Causal Abstraction}\label{ch:26}
+
+\begin{BFoverview}
+This lecture by Anwoy Chatterjee closes the interpretability module. The earlier chapters asked which neurons, heads or residual-stream states cause a change in the output. This one asks a more human question: does the network implement an algorithm we can write down? The bridge is \textbf{causal abstraction}. A hypothesised symbolic algorithm is written as a high-level structural causal model, and an \textbf{alignment} maps its variables onto neural representations. \textbf{Interchange interventions} test whether the two models respond to counterfactuals in the same way. Localist alignments fail when representations are distributed, so \textbf{distributed alignment search} (DAS) learns an orthogonal rotation in which the variables separate. \textbf{Boundless DAS} also learns how many dimensions each variable gets. The lecture ends with price tagging in Alpaca-7B and the limits of what a high interchange intervention accuracy can prove.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Define a structural causal model, its signature, structural equations and interventions.
+\item State what an alignment between a high-level and a low-level causal model consists of.
+\item Carry out an interchange intervention with base and source inputs.
+\item Explain why localist alignments fail and how a rotation fixes the Boolean example.
+\item Write the distributed interchange intervention and the DAS training objective.
+\item Compute interchange intervention accuracy (IIA) and read the hierarchical-equality results.
+\item Explain how Boundless DAS learns subspace sizes with annealed sigmoid masks.
+\item Interpret the Alpaca price-tagging study and its controls, and state the limits of IIA.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{From Neurons to Algorithms}
+So far, interpretability has meant asking which specific neurons, activations or residual-stream states are responsible for a particular change in the output. The trouble with this granular, mechanistic view is that humans do not think in neurons. When we try to understand a model we think of a high-level algorithm, and we want to know whether the network implements it. Getting from neural mechanisms to an abstract symbolic algorithm needs a bridge.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/info_causal.jpg}
+\caption[Causal abstraction]{\textbf{Causal abstraction}: a human-hypothesised algorithm (left) is aligned with a neural network (right), possibly after a rotation $R$, and the alignment is scored by interchange intervention accuracy (IIA).}\label{fig:26-info}
+\end{figure}
+
+\section{A Bridge from Causal Theory}
+The bridge comes from the theory of causation used in classical machine learning. The question for this lecture is: given a task and a human-hypothesised symbolic algorithm for it, can we map the low-level neural computations to the high-level causal variables of that algorithm?
+
+\section{Structural Causal Models}
+Judea Pearl defined a \textbf{structural causal model} (SCM) as a tuple
+\begin{equation}
+\mathcal{M}=(\mathbf{V},\mathbf{U},P_{\mathbf{U}},\mathcal{F}).
+\end{equation}
+Table~\ref{tab:26-scm} lists the parts. The structural equations $\mathcal{F}$ say how each endogenous variable is computed from the other variables in the system. The rest of the lecture uses only the endogenous variables.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}lp{0.68\linewidth}@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$\mathbf{V}$ & Endogenous variables, inside the system \\
+$\mathbf{U}$ & Exogenous variables, modelling outside noise \\
+$P_{\mathbf{U}}$ & A distribution over the exogenous variables \\
+$\mathcal{F}$ & Structural equations: how each $V\in\mathbf{V}$ is computed from other variables \\
+Signature & The set of values each variable can take \\
+Intervention & Setting variables to fixed values, e.g.\ values taken from a counterfactual run \\
+\bottomrule
+\end{tabular}
+\caption{The parts of a structural causal model (slides at \vlink{106}{1:46}--\vlink{221}{3:41}).}\label{tab:26-scm}
+\end{table}
+
+\section{Signatures and Structural Equations}
+For a causal model $\mathcal{M}$, a \textbf{signature} is simply an association that says which values each variable can take. In an arithmetic addition task, for example, the variables take integer values. The structural function $F_X$ gives the value of each variable $X$.
+
+\section{Interventions}
+An \textbf{intervention} sets some variables of a causal model to fixed values, for instance values taken from a counterfactual input, and propagates the effect. Activation patching, seen in Chapters~\ref{ch:24} and~\ref{ch:25}, is a special case called a \textbf{hard intervention}.
+
+\section{A High-Level Model of Addition}
+Take the task of adding three numbers, $x+y+z$. Many symbolic algorithms could solve it. A simple hypothesis introduces an intermediate variable $S_1=x+y$, carries $z$ forward as $W=z$, and adds at the end: $O=S_1+W=x+y+z$. The intermediate variables are $S_1$ and $W$.
+
+\section{The Structural Equations}
+The structural equations say how each intermediate variable is computed from the others: $F_{S_1}(x,y)=x+y$, $F_W(z)=z$, $F_O(S_1,W)=S_1+W$. If $x$ and $y$ are real numbers, the signature of $S_1$ is the real numbers. Call this high-level causal model $\mathcal{H}$. The papers whose figures the lecture uses sometimes write it as $\mathcal{C}$.
+
+\section{The Low-Level Neural Model}
+The low-level causal model is the network itself. Take a simple MLP with inputs $x,y,z$, embeddings $D_x,D_y,D_z$ and three hidden cells per layer, $L_1,L_2,L_3$, and so on. Its structural equations are the layer computations. The question is whether certain hidden states correspond to certain high-level variables: for example, the hypothesis that $L_1$ is aligned with $S_1$.
+
+\section{Alignment}
+An \textbf{alignment} $\Pi$ has two parts:
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+\item a map from each high-level variable to a set of low-level variables, saying which neurons realise it;
+\item a value map $\tau$ from low-level values to high-level values. A low-level $x$ may be an embedding vector $D_x$, while the high-level $x$ is just a number.
+\end{enumerate}
+Once the high-level model is written down, the goal is to find this alignment.
+
+\section{Base and Source Inputs}
+To test whether $L_1$ realises $S_1$, use two inputs. The \textbf{base} input is the original, for example $(1,2,3)$. The \textbf{source} input is a \textbf{counterfactual}: another realisation of the same model with different values, for example $(4,5,6)$.
+
+\section{A Worked Interchange Intervention}
+In the high-level model the base gives $S_1=3$ and $O=6$; the source gives $S_1=9$ and $O=15$. Now run the base again, but replace its $S_1$ with the source value. The output becomes $9+3=12$. If $L_1$ is aligned with $S_1$, then copying $L_1$'s representation from the source run into the base run should also make the network output 12 (Figures~\ref{fig:26-add} and~\ref{fig:26-arith}). If it does, the high-level model captures what the network computes at that site. A metric for this agreement is defined below.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[n/.style={circle,draw,minimum size=7mm,inner sep=0pt,font=\footnotesize},
+  b/.style={n,fill=BFred!15},s/.style={n,fill=BFteal!20},>=Stealth]
+\node[b] (x) at (0,0) {1}; \node[b] (y) at (1,0) {2}; \node[b] (z) at (2,0) {3};
+\node[s,very thick] (s1) at (0.5,1.2) {9}; \node[b] (w) at (2,1.2) {3};
+\node[n,fill=BFviolet!20,very thick] (o) at (1.25,2.4) {12};
+\draw[->] (x)--(s1); \draw[->] (y)--(s1); \draw[->] (z)--(w); \draw[->] (s1)--(o); \draw[->] (w)--(o);
+\node[font=\scriptsize,anchor=east] at (-0.1,1.2) {$S_1$}; \node[font=\scriptsize,anchor=west] at (2.4,1.2) {$W$}; \node[font=\scriptsize,anchor=west] at (1.7,2.4) {$O$};
+\node[font=\scriptsize] at (1,-0.7) {base $(1,2,3)\to6$};
+\begin{scope}[xshift=5.2cm]
+\node[s] (x2) at (0,0) {4}; \node[s] (y2) at (1,0) {5}; \node[s] (z2) at (2,0) {6};
+\node[s] (s12) at (0.5,1.2) {9}; \node[s] (w2) at (2,1.2) {6}; \node[s] (o2) at (1.25,2.4) {15};
+\draw[->] (x2)--(s12); \draw[->] (y2)--(s12); \draw[->] (z2)--(w2); \draw[->] (s12)--(o2); \draw[->] (w2)--(o2);
+\node[font=\scriptsize] at (1,-0.7) {source $(4,5,6)\to15$};
+\end{scope}
+\draw[->,dashed,thick,BFteal] (s12) to[bend right=25] node[above,font=\scriptsize]{interchange $S_1$} (s1);
+\end{tikzpicture}
+\caption[An interchange intervention on $S_1$]{\textbf{An interchange intervention on $S_1$}: the source value $4+5=9$ replaces the base value $3$, and with the base $W=3$ the output becomes $12$ (after the slide at \vlink{550}{9:10}).}\label{fig:26-add}
+\end{figure}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.9\linewidth]{FIGDIR/slide_550.jpg}
+\caption[The arithmetic network]{\textbf{The arithmetic network}: (b) the low-level interchange intervention on $L_1$; (c) the matching high-level intervention on $S_1$ (Geiger et al., ``Causal Abstractions of Neural Networks'', NeurIPS 2021). (Lecture slide at \vlink{550}{9:10}.)}\label{fig:26-arith}
+\end{figure}
+
+\section{Two Problems: Brute Force and Localization}
+This procedure has two problems. First, it is \textbf{brute force}. With many high-level variables and many neurons the number of candidate alignments explodes, and testing them one by one is not computationally feasible. Second, it assumes a \textbf{localization}: a clean association between individual neurons and individual high-level variables. Chapter~\ref{ch:23} showed that neurons are polysemantic, so representations are much more likely to be distributed than localized. A realistic method must deal with both.
+
+\section{Learning the Alignment}
+When nothing else works, the old friend is gradient descent: formulate an objective and optimise it. Can the alignment problem be framed as a learning problem? A small Boolean example shows what has to be learned.
+
+\section{A Network for \texorpdfstring{$p\wedge q$}{p and q}}
+Take Boolean variables $p$ and $q$ and the task $p\wedge q$. The high-level model has $V_1=p$, $V_2=q$ and $V_3=V_1\wedge V_2$. One MLP that solves the task with 100\% accuracy uses hand-set weights:
+\begin{equation}
+\begin{pmatrix}W_1\\ W_2\end{pmatrix}=\begin{pmatrix}\cos 20^\circ & -\sin 20^\circ\\ \sin 20^\circ & \cos 20^\circ\end{pmatrix},\qquad
+\mathbf{w}=\begin{pmatrix}1 & 1\end{pmatrix},\quad b=-1.8,
+\end{equation}
+with $H_1=[x_1,x_2]W_1$, $H_2=[x_1,x_2]W_2$, $O=[H_1,H_2]\mathbf{w}^\top+b$, and the output read as True when $O>0$. The weights are a rotation by $20^\circ$. Table~\ref{tab:26-bool} checks all four inputs.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+$(p,q)$ & $H_1$ & $H_2$ & $O=H_1+H_2-1.8$ & Network & $p\wedge q$ \\
+\midrule
+$(0,0)$ & $0.00$ & $0.00$ & $-1.80$ & False & False \\
+$(1,0)$ & $0.94$ & $0.34$ & $-0.52$ & False & False \\
+$(0,1)$ & $-0.34$ & $0.94$ & $-1.20$ & False & False \\
+$(1,1)$ & $0.60$ & $1.28$ & $0.08$ & True & True \\
+\bottomrule
+\end{tabular}
+\caption{The rotated network computes $p\wedge q$ ($\cos20^\circ\approx0.94$, $\sin20^\circ\approx0.34$; values for $(0,1)$ and $(1,1)$ as on the slides at \vlink{725}{12:05}--\vlink{780}{13:00}).}\label{tab:26-bool}
+\end{table}
+
+\section{When the Localist Intervention Fails}
+Hypothesise that $H_1$ realises $V_1$ and $H_2$ realises $V_2$. Take the base $(p,q)=(\mathrm{F},\mathrm{T})$ and the source $(\mathrm{T},\mathrm{T})$. In the high-level model, swapping $V_1$ gives $(\mathrm{T},\mathrm{T})$, so the counterfactual output is True. In the network, swapping $H_1$ puts the source value $0.60$ next to the base value $H_2=0.94$:
+\begin{equation}
+O=0.60+0.94-1.80=-0.26<0\;\Rightarrow\;\text{False}.
+\end{equation}
+The two models disagree (Figure~\ref{fig:26-local}), even though the network solves the task perfectly.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.92\linewidth]{FIGDIR/slide_725.jpg}
+\caption[A neuron-aligned intervention fails]{\textbf{A neuron-aligned intervention fails}: the high-level swap $(\mathrm{F},\mathrm{T})\to(\mathrm{T},\mathrm{T})$ gives True, but swapping $H_1$ gives $O=-0.26$, i.e.\ False (Geiger et al., ``Finding Alignments Between Interpretable Causal Variables and Distributed Neural Representations''). (Lecture slide at \vlink{725}{12:05}.)}\label{fig:26-local}
+\end{figure}
+
+\section{Rotating Back}
+Now undo the rotation: rotate $(H_1,H_2)$ by $-20^\circ$. In the rotated coordinates $(Y_1,Y_2)$, the base becomes $(0,1)$ and the source $(1,1)$; $Y_1$ and $Y_2$ line up with $V_1$ and $V_2$. Swap $Y_1$ from the source, giving $(1,1)$, and invert the rotation. The hidden state becomes $(H_1,H_2)=(0.60,1.28)$ and the output is $O=+0.08$: True. The causal test now agrees. The hypothesis was not wrong; it was checked in the wrong basis.
+
+\section{From Localist to Distributed}
+Because neurons are not localized and compute distributed representations, a simple way to move from a localist to a distributed alignment is to search for the right basis: rotate the neural space, then intervene on coordinates of the rotated space. The goal is an objective through which this rotation can be learned.
+
+\section{Interchange Interventions, Formally}
+Let $\mathcal{M}$ be the high-level model and $\mathbf{b}$ a base input. For each base, choose $k$ source inputs $\mathbf{s}_1,\dots,\mathbf{s}_k$ and $k$ variables to intervene on, $\mathbf{X}_1,\dots,\mathbf{X}_k$. The \textbf{interchange intervention} sets each $\mathbf{X}_j$ in the base run to the value it takes when the model is run on $\mathbf{s}_j$:
+\begin{equation}
+\mathrm{II}(\mathcal{M},\mathbf{b},\langle\mathbf{s}_j\rangle,\langle\mathbf{X}_j\rangle)=\mathcal{M}_{\mathbf{X}_1\leftarrow\mathrm{Get}(\mathcal{M}(\mathbf{s}_1),\mathbf{X}_1),\ \dots,\ \mathbf{X}_k\leftarrow\mathrm{Get}(\mathcal{M}(\mathbf{s}_k),\mathbf{X}_k)}(\mathbf{b}).
+\end{equation}
+
+\section{Interchange Intervention Accuracy}
+Do the same in the low-level network, with neural variables $\mathbf{N}_j$ aligned to $\mathbf{X}_j$, and check whether the two counterfactual outputs match after the value map $\tau$. The fraction of matches over the evaluation data is the \textbf{interchange intervention accuracy}:
+\begin{equation}
+\mathrm{IIA}=\frac{1}{|\mathcal{D}|}\sum_{(\mathbf{b},\langle\mathbf{s}_j\rangle)\in\mathcal{D}}\mathbb{1}\Big[\tau\big(\mathrm{II}(\mathcal{N},\mathbf{b},\langle\mathbf{s}_j\rangle,\langle\mathbf{N}_j\rangle)\big)=\mathrm{II}(\mathcal{M},\mathbf{b},\langle\mathbf{s}_j\rangle,\langle\mathbf{X}_j\rangle)\Big].
+\end{equation}
+An IIA close to 1 is evidence of an alignment; this is the localist version. The distributed version follows.
+
+\section{An Orthogonal Rotation}
+Let $\mathbf{z}$ be the neural representation being studied. A rotation matrix $R$ maps it to $\mathbf{y}=R\mathbf{z}$. $R$ is \textbf{orthogonal} so that it neither shrinks nor stretches the space: Euclidean geometry is preserved, and $R^{-1}=R^\top$ takes us back. For a set of neural variables $\mathbf{N}$, $F_{\mathbf{N}}$ returns their values on a given input.
+
+\section{Subspaces in the Rotated Basis}
+In the rotated space $Y$, assign to each high-level variable $\mathbf{X}_j$ its own subspace $\mathbf{Y}_j$, with the subspaces orthogonal. The rotation is learned so that each $\mathbf{X}_j$ maps to one $\mathbf{Y}_j$.
+
+\section{The Unchanged Subspace \texorpdfstring{$Y_0$}{Y0}}
+The subspaces need not cover the whole space. If they did, swapping them all would replace the entire activation with the source's. Since neurons carry many features, part of the base representation should survive. So a further subspace $\mathbf{Y}_0$ is kept unchanged and never intervened on. In the worst case its dimension is zero. Because only part of the representation is swapped, this is a \textbf{soft} intervention, in contrast to the hard interventions done on the high-level model.
+
+\section{Distributed Interchange Intervention}
+Instead of II, the low-level operation is a \textbf{distributed interchange intervention} (DII). Here $\mathbf{N}$ might be the concatenation of $H_1$ and $H_2$ from the Boolean example, and $F_{\mathbf{N}}(\mathbf{b})$ is its value on the base:
+\begin{equation}
+F^{*}_{\mathbf{N}}(\mathbf{b})=R^{-1}\Big(\mathrm{Proj}_{\mathbf{Y}_0}\big(R\,F_{\mathbf{N}}(\mathbf{b})\big)+\sum_{j=1}^{k}\mathrm{Proj}_{\mathbf{Y}_j}\big(R\,F_{\mathbf{N}}(\mathbf{s}_j)\big)\Big).\label{eq:26-dii}
+\end{equation}
+
+\section{The DII Step by Step}
+Figure~\ref{fig:26-dii} traces Eq.~\eqref{eq:26-dii}. Rotate each source representation, $R\mathbf{z}$, and project it onto its subspace $\mathbf{Y}_j$. Since the subspaces are orthogonal, the projections can be added. The $\mathbf{Y}_0$ part is hypothesised to be unchanged, so it comes from the base: rotate the base representation and project onto $\mathbf{Y}_0$. Finally rotate the sum back to the neural basis with $R^{-1}$ and let the network continue. This defines intervention in the rotated, distributed sense.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[bx/.style={draw,rounded corners=2pt,minimum height=6mm,font=\scriptsize,align=center},>=Stealth]
+\node[bx,fill=BFred!12] (b) at (0,1.2) {base $F_{\mathbf N}(\mathbf b)$};
+\node[bx,fill=BFteal!15] (s1) at (0,0) {source $F_{\mathbf N}(\mathbf s_1)$};
+\node[bx,fill=BFteal!15] (s2) at (0,-1.2) {source $F_{\mathbf N}(\mathbf s_2)$};
+\node[bx] (r0) at (2.6,1.2) {$R$}; \node[bx] (r1) at (2.6,0) {$R$}; \node[bx] (r2) at (2.6,-1.2) {$R$};
+\node[bx,fill=BFred!12] (p0) at (4.3,1.2) {$\mathrm{Proj}_{\mathbf Y_0}$};
+\node[bx,fill=BFteal!15] (p1) at (4.3,0) {$\mathrm{Proj}_{\mathbf Y_1}$};
+\node[bx,fill=BFteal!15] (p2) at (4.3,-1.2) {$\mathrm{Proj}_{\mathbf Y_2}$};
+\node[draw,circle,inner sep=1pt,font=\small] (sum) at (5.9,0) {$+$};
+\node[bx] (ri) at (7.0,0) {$R^{-1}$};
+\node[bx,fill=BFviolet!15] (out) at (7.0,-1.3) {$F^{*}_{\mathbf N}(\mathbf b)$\\ to the rest\\ of the network};
+\foreach \i in {0,1,2}{\draw[->] (r\i)--(p\i); \draw[->] (p\i)--(sum);}
+\draw[->] (b)--(r0); \draw[->] (s1)--(r1); \draw[->] (s2)--(r2);
+\draw[->] (sum)--(ri); \draw[->] (ri)--(out);
+\end{tikzpicture}
+\caption[Distributed interchange intervention]{\textbf{Distributed interchange intervention} with two variables: the base keeps its $\mathbf{Y}_0$ component, each source contributes its $\mathbf{Y}_j$ component, and the sum is rotated back (Eq.~\ref{eq:26-dii}; slides at \vlink{1214}{20:14}--\vlink{1355}{22:35}).}\label{fig:26-dii}
+\end{figure}
+
+\section{Training the Rotation}
+To turn this into a learning problem, take the base and the $k$ source inputs and do a hard interchange intervention in the high-level model. Its counterfactual output is a single value, so its distribution is a Dirac delta at one point. Then do the DII in the network with the same inputs and compare its output distribution with that delta using cross-entropy, summed over the $k$ sources and averaged over the data:
+\begin{equation}
+\mathcal{L}(R)=\sum_{(\mathbf{b},\langle\mathbf{s}_j\rangle)}\mathrm{CE}\Big(\mathrm{II}(\mathcal{M},\mathbf{b},\langle\mathbf{s}_j\rangle,\langle\mathbf{X}_j\rangle),\ \mathrm{DII}(\mathcal{N},\mathbf{b},\langle\mathbf{s}_j\rangle,R)\Big).
+\end{equation}
+Only $R$ is trained; the language model, or whatever network is studied, stays frozen. This is \textbf{distributed alignment search} (DAS).
+
+\begin{definitionbox}{Distributed alignment search (DAS)}
+Learn an orthogonal rotation $R$ of a frozen network's representation so that orthogonal subspaces $\mathbf{Y}_1,\dots,\mathbf{Y}_k$ behave, under distributed interchange interventions, like the high-level variables $\mathbf{X}_1,\dots,\mathbf{X}_k$.
+\end{definitionbox}
+
+\section{Measuring the Alignment}
+The quality of the learned alignment is measured with the same IIA, now computed with the DII: apply the distributed intervention, map the network's output to the high-level space with $\tau$ (for an embedding, to the token space), and average the matches. If the network outputs a vector and the high-level model outputs 12, $\tau$ decides whether the vector means 12.
+
+\section{Hierarchical Equality}
+The DAS paper tests this on \textbf{hierarchical equality}. There are four inputs $w,x,y,z$. The high-level model computes $V_1=(w=x)$, $V_2=(y=z)$, and outputs $V_3=(V_1=V_2)$: True if both equalities agree, False otherwise. The question is whether a simple three-layer MLP implements this causal model.
+
+\section{Choosing Intervention Sizes}
+With two variables, $Y$ splits into $\mathbf{Y}_0,\mathbf{Y}_1,\mathbf{Y}_2$. For a hidden size of $|\mathbf{N}|=16$ and an \textbf{intervention size} of 8, the split is $0/8/8$: no $\mathbf{Y}_0$, and 8 dimensions each for $V_1$ and $V_2$. Splits such as $12/2/2$ or $14/1/1$ are equally valid. The intervention size is a hyperparameter, so it is still searched by brute force, along with the choice of layer.
+
+\section{DAS versus Localist Search}
+Table~\ref{tab:26-das} and Figure~\ref{fig:26-das} give the results. At layer~1, DAS with $|\mathbf{N}|=16$ and intervention size 8 reaches an IIA of 1.00, against 0.73 for the searched localist alignment and 0.60 for brute-force search. Deeper layers stay near chance ($\approx0.5$) for every method: by then the intermediate variables are no longer separately represented.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Hidden size & Intervention size & Layer 1 & Layer 2 & Layer 3 \\
+\midrule
+$|\mathbf{N}|=16$ & 1 & 0.88 & 0.51 & 0.50 \\
+$|\mathbf{N}|=16$ & 2 & 0.97 & 0.54 & 0.50 \\
+$|\mathbf{N}|=16$ & 8 & \textbf{1.00} & 0.57 & 0.50 \\
+$|\mathbf{N}|=32$ & 2 & 0.93 & 0.63 & 0.49 \\
+$|\mathbf{N}|=32$ & 4 & 0.97 & 0.63 & 0.49 \\
+$|\mathbf{N}|=32$ & 16 & 0.99 & 0.67 & 0.53 \\
+\midrule
+\multicolumn{2}{@{}l}{Brute-force search} & 0.60 & 0.56 & 0.52 \\
+\multicolumn{2}{@{}l}{Localist alignment} & 0.73 & 0.56 & 0.48 \\
+\bottomrule
+\end{tabular}
+\caption{IIA for both equality relations in hierarchical equality (Geiger et al., ``Finding Alignments Between Interpretable Causal Variables and Distributed Neural Representations'', CLeaR; slide at \vlink{1747}{29:07}).}\label{tab:26-das}
+\end{table}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.86\linewidth,height=4.6cm,bar width=9pt,ymin=0,ymax=1.1,
+  xtick={1,2,3},xticklabels={Layer 1,Layer 2,Layer 3},ytick={0,0.25,0.5,0.75,1},
+  ylabel={IIA},legend style={font=\scriptsize,at={(0.5,1.03)},anchor=south,legend columns=3},
+  tick label style={font=\footnotesize},label style={font=\footnotesize},
+  nodes near coords,every node near coord/.append style={font=\tiny},enlarge x limits=0.25]
+\addplot[fill=BFteal,draw=BFteal!70!black] coordinates {(1,1.00) (2,0.57) (3,0.50)};
+\addplot[fill=BFamber,draw=BFamber!70!black] coordinates {(1,0.73) (2,0.56) (3,0.48)};
+\addplot[fill=BFred!60,draw=BFred] coordinates {(1,0.60) (2,0.56) (3,0.52)};
+\legend{{DAS, $|\mathbf N|=16$, size 8},{Localist alignment},{Brute-force search}}
+\end{axis}
+\end{tikzpicture}
+\caption[DAS finds alignments missed by localist search]{\textbf{DAS finds alignments missed by localist search}: IIA by layer for hierarchical equality (data from Table~\ref{tab:26-das}).}\label{fig:26-das}
+\end{figure}
+
+\section{Boundless DAS: Learning the Boundaries}
+Can the intervention size be learned too? That is \textbf{Boundless DAS}. The rotated representation is a $D$-dimensional vector. Learning a subspace size amounts to learning \textbf{boundaries} $b_0\le b_1\le\dots\le b_{k+1}$ along its coordinates, with $b_0=0$ and $b_{k+1}=D$ fixed. The active dimensions of $\mathbf{Y}_j$ are those between $b_j$ and $b_{j+1}$.
+
+\section{Differentiable Masks}
+To make the boundaries learnable, use a mask. For each variable, a mask $\mathbf{M}_j\in[0,1]^D$ selects its dimensions, and a Hadamard product $\mathbf{M}_j\odot\mathbf{y}$ extracts $\mathbf{Y}_j$. The mask must be differentiable in $b_j$ and $b_{j+1}$ (similar ideas appear in neural PDE solvers):
+\begin{equation}
+(\mathbf{M}_j)_k=\mathrm{sigmoid}\!\left(\frac{k-b_j}{\beta}\right)\ast\mathrm{sigmoid}\!\left(\frac{b_{j+1}-k}{\beta}\right).\label{eq:26-mask}
+\end{equation}
+
+\section{Annealing the Temperature}
+$\beta$ is a temperature. It starts large, for example at 1, and is gradually decreased towards 0. As $\beta\to0$, an index $k<b_j$ makes the first argument tend to $-\infty$ and the sigmoid to 0; $k>b_{j+1}$ does the same to the second factor; and for $b_j<k<b_{j+1}$ both factors tend to 1. During training the continuous masks let gradients flow to the boundary positions. After annealing they are binarised: 1 between $b_j$ and $b_{j+1}$, 0 elsewhere (Figure~\ref{fig:26-mask}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.86\linewidth,height=4.4cm,xmin=0,xmax=16,ymin=0,ymax=1.08,
+  xtick={0,4,8,12,16},ytick={0,0.5,1},xlabel={coordinate $k$ of the rotated space},ylabel={$(\mathbf M_j)_k$},
+  tick label style={font=\footnotesize},label style={font=\footnotesize},
+  legend style={font=\scriptsize,at={(0.5,1.03)},anchor=south,legend columns=2},samples=161]
+\addplot[BFteal,thick,domain=0:16] {1/(1+exp(-(x-0)/1))*1/(1+exp(-(8-x)/1))};
+\addplot[BFamber,thick,domain=0:16] {1/(1+exp(-(x-8)/1))*1/(1+exp(-(16-x)/1))};
+\addplot[BFteal!70!black,dashed,domain=0:16] {1/(1+exp(-(x-0)/0.1))*1/(1+exp(-(8-x)/0.1))};
+\addplot[BFamber!70!black,dashed,domain=0:16] {1/(1+exp(-(x-8)/0.1))*1/(1+exp(-(16-x)/0.1))};
+\legend{{$\mathbf M_1$, $\beta=1$},{$\mathbf M_2$, $\beta=1$},{$\mathbf M_1$, $\beta=0.1$},{$\mathbf M_2$, $\beta=0.1$}}
+\end{axis}
+\end{tikzpicture}
+\caption[Boundary masks]{\textbf{Boundary masks}, Eq.~\eqref{eq:26-mask}, for $D=16$ with boundaries $0/8/16$ (the $0/8/8$ split above). At $\beta=1$ the masks are soft; as $\beta$ is annealed towards 0 they approach binary indicators of disjoint subspaces (slide at \vlink{2010}{33:30}).}\label{fig:26-mask}
+\end{figure}
+
+\section{The Boundless DII}
+Once the boundaries are learned, $\mathbf{M}_j$ is 1 on $[b_j,b_{j+1}]$ and 0 elsewhere, so selecting each subspace is a simple element-wise product. The DII becomes a weighted mix in the rotated space:
+\begin{equation}
+F^{*}_{\mathbf N}(\mathbf b)=R^{-1}\Big(\big(\mathbf 1-\textstyle\sum_j\mathbf M_j\big)\odot R\,F_{\mathbf N}(\mathbf b)+\sum_j\mathbf M_j\odot R\,F_{\mathbf N}(\mathbf s_j)\Big),
+\end{equation}
+where $\mathbf 1-\sum_j\mathbf M_j$ plays the role of $\mathbf Y_0$. The loss is the same cross-entropy as DAS; only now the boundaries are learned along with $R$.
+
+\section{What Remains Brute Force}
+The path so far: localist brute-force search; then DAS, which made representations distributed and soft but still searched dimensionality by brute force; then Boundless DAS, which learns the mask too. One thing is still brute force: \emph{where} to intervene. For an MLP that is the layer; for a language model it is the layer \emph{and} the token position. Very recent work tries to make this learnable as well, but it is still an open research area.
+
+\section{Price Tagging in Alpaca}
+The real-world example (Wu et al., ``Interpretability at Scale: Identifying Causal Mechanisms in Alpaca'', NeurIPS 2023) gives Alpaca-7B the instruction ``Say yes only when the price is between \$X and \$Y'' and a price $Z$, such as \$8 for bounds \$2 and \$6. What mechanism does the model use to decide whether the price is in range and answer Yes or No?
+
+\section{Candidate Algorithms}
+Several high-level models are possible (Table~\ref{tab:26-hyp}, Figure~\ref{fig:26-alpaca}). \textbf{Left boundary}: first compute $P=(X\le Z)$, then, at the end, check $Z\le Y$ and output $P\wedge(Z\le Y)$. \textbf{Left and right boundary}: compute $P=(X\le Z)$ and $Q=(Z\le Y)$ separately, then output $P\wedge Q$. \textbf{Interval identity}: keep track of the interval $[X,Y]$ and do a membership check on $Z$ in the final layer. \textbf{Midpoint}: compute $M=(X+Y)/2$ and check whether $|Z-M|\le\tfrac12|Y-X|$.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[v/.style={draw,rounded corners=2pt,fill=BFteal!12,minimum width=11mm,minimum height=5.5mm,font=\scriptsize},
+  h/.style={v,fill=BFred!15},o/.style={v,fill=BFviolet!15},>=Stealth]
+\node[v] (x) at (0,0) {$X$}; \node[v] (y) at (1.4,0) {$Y$}; \node[v] (z) at (2.8,0) {$Z$};
+\node[h] (p) at (0.4,1.1) {$P=X\le Z$};
+\node[o] (out) at (1.4,2.2) {$P\wedge(Z\le Y)$};
+\draw[->] (x)--(p); \draw[->] (z)--(p); \draw[->] (p)--(out); \draw[->] (y)--(out); \draw[->] (z)--(out);
+\node[font=\scriptsize\bfseries] at (1.4,-0.7) {Left boundary};
+\begin{scope}[xshift=4.6cm]
+\node[v] (x2) at (0,0) {$X$}; \node[v] (y2) at (1.4,0) {$Y$}; \node[v] (z2) at (2.8,0) {$Z$};
+\node[h] (p2) at (0.4,1.1) {$P=X\le Z$}; \node[h] (q2) at (2.4,1.1) {$Q=Z\le Y$};
+\node[o] (out2) at (1.4,2.2) {$P\wedge Q$};
+\draw[->] (x2)--(p2); \draw[->] (z2)--(p2); \draw[->] (z2)--(q2); \draw[->] (y2)--(q2); \draw[->] (p2)--(out2); \draw[->] (q2)--(out2);
+\node[font=\scriptsize\bfseries] at (1.4,-0.7) {Left and right boundary};
+\end{scope}
+\end{tikzpicture}
+\caption[Two high-level models for price tagging]{\textbf{Two high-level models for price tagging}; red nodes are the intermediate variables aligned by Boundless DAS (Wu et al., 2023; after the slide at \vlink{2268}{37:48}).}\label{fig:26-alpaca}
+\end{figure}
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}lp{0.42\linewidth}l@{}}
+\toprule
+Hypothesis & Intermediate variables & Best IIA \\
+\midrule
+Left boundary & $P=(X\le Z)$ & 0.90 \\
+Left and right boundary & $P=(X\le Z)$, $Q=(Z\le Y)$ & 0.86 \\
+Midpoint & $M=(X+Y)/2$ & $\approx0.70$--$0.72$ \\
+Interval identity & the interval $[X,Y]$ & $\approx0.70$--$0.72$ (range for both) \\
+\bottomrule
+\end{tabular}
+\caption{Candidate algorithms for price tagging and their best IIA in Alpaca-7B; Alpaca's task accuracy is 0.85 (Wu et al., 2023; slide at \vlink{2445}{40:45}).}\label{tab:26-hyp}
+\end{table}
+
+\section{Searching Layers and Tokens}
+Take one algorithm, say left boundary, with one intermediate variable, $P$. Run Boundless DAS at each token position and each layer, aligning $P$ with a learned subspace there, and compute the IIA at each site. If it is close to 1 somewhere, there is an alignment; if it is low everywhere, the model is probably not following that algorithm.
+
+\section{A Complete Counterfactual}
+The base input has bounds $[\$2,\$6]$ and price $\$4$: $P=\mathrm{True}$, $Q=\mathrm{True}$, answer ``Yes''. The source has bounds $[\$5,\$9]$ and the same price $\$4$: $P=\mathrm{False}$, $Q=\mathrm{True}$, answer ``No''. Intervening on $P$ only keeps the base $Q=\mathrm{True}$ and takes the source $P=\mathrm{False}$, so the counterfactual answer is ``No''. For the two-variable model the intervention is done on both $P$ and $Q$.
+
+\section{Results in Alpaca}
+Figure~\ref{fig:26-heat} shows IIA across layers and token positions. The midpoint and interval-identity models score $\approx0.70$--$0.72$, so they are at least not the algorithms the model follows. Both boundary models score high, and left boundary gives the highest IIA, 0.90, with left and right at 0.86. So left boundary is most likely the pathway Alpaca follows. That is a statement about the hypotheses tested, not a proof.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.94\linewidth]{FIGDIR/slide_2520.jpg}
+\caption[IIA heatmaps for Alpaca-7B]{\textbf{IIA heatmaps for Alpaca-7B}: layer index (rows) against token position (columns) for the left-boundary and left-and-right-boundary models; best IIA 0.90 and 0.86 (Wu et al., NeurIPS 2023). (Lecture slide at \vlink{2506}{41:46}.)}\label{fig:26-heat}
+\end{figure}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.8\linewidth,height=3.8cm,xmin=0,xmax=1,bar width=9pt,
+  ytick={1,2,3},yticklabels={{Midpoint / interval identity},{Left and right boundary},{Left boundary}},
+  xtick={0,0.25,0.5,0.75,1},xlabel={best IIA},tick label style={font=\footnotesize},label style={font=\footnotesize},
+  nodes near coords,every node near coord/.append style={font=\tiny},enlarge y limits=0.3]
+\addplot[fill=BFteal,draw=BFteal!70!black] coordinates {(0.72,1) (0.86,2) (0.90,3)};
+\draw[BFred,dashed,thick] (axis cs:0.85,0.4) -- (axis cs:0.85,3.6);
+\node[BFred,font=\tiny,anchor=south east] at (axis cs:0.84,3.4) {task accuracy 0.85};
+\end{axis}
+\end{tikzpicture}
+\caption[Best IIA by hypothesis]{\textbf{Best IIA by hypothesis} in Alpaca-7B. The bottom bar shows the upper end of the $\approx0.70$--$0.72$ range reported for the alternatives (slide at \vlink{2506}{41:46}).}\label{fig:26-iia}
+\end{figure}
+
+\section{Control Experiments}
+To make the conclusion firmer, controls are needed. One is a \textbf{baseline}: with a random rotation matrix, how much IIA does the intervention reach? Another is the upper end, the \textbf{behavioural accuracy} of the model on the task. A hypothesis's IIA should be normalised between these two and judged by where it lies.
+
+\section{Conditional Evidence}
+To wrap up, a high IIA is \textbf{conditional evidence}. Given this high-level hypothesis, this alignment and these intervention sites, the agreement is likely. It is relative to the choices made: the layers, the hypotheses, the counterfactuals and so on.
+
+\section{Conflicting Hypotheses}
+Take the claim that language models follow syntax, for example in subject--verb agreement. One person may say the verb agrees with the nearest noun; another may say it follows the parse tree. Probing gives very high accuracy on traditional syntax trees, so people often assume models use them. But the lecturer's own lab found that several conflicting hypotheses about the same sentences can \emph{all} give very high IIA under DAS. A high IIA alone cannot show that a mechanism is the unique one the model follows; perhaps the controls were not tuned well enough.
+
+\section{Intervention Is Not Localization}
+A successful intervention does not mean the computation happens exactly there, or that the information is localized there. A high IIA at layer~2 does not mean everything is computed at layer~2; parts may come from layer~1 or layer~0. Causal abstraction does not reveal the mechanism the way a circuit does (Chapter~\ref{ch:25}); it is complementary.
+
+\section{Open Questions}
+DAS, and Boundless DAS, assume \textbf{linearity}: the rotation is a linear map from the neural basis to one in which the variables separate. Not every task need follow the linear representation hypothesis. Whether it holds is one of the most fundamental questions of mechanistic interpretability, and if it fails, so does DAS. How do we learn non-linear distributed representations? And if several hypotheses fit, all with high IIA, how do we prune the useless ones and evaluate the rest? That comes down to choosing the right controls, counterfactuals and baselines.
+
+\begin{notebox}{Notes on sources}
+\begin{itemize}[leftmargin=1.2em]
+\item The lecturer is Anwoy Chatterjee (LCS2, IIT Delhi). The figures are from Geiger et al.\ (``Causal Abstractions of Neural Networks'', NeurIPS 2021; ``Finding Alignments Between Interpretable Causal Variables and Distributed Neural Representations'', CLeaR) and Wu et al.\ (NeurIPS 2023).
+\item In the addition example the lecturer says the network output ``should also change from 12 to 15''. The slide gives the correct counterfactual: swapping $L_1$ should make the output 12, the high-level result of the intervention.
+\item The lecturer says ``my hidden dimension is 60'' and then uses 16; the table uses $|\mathbf{N}|=16$.
+\item The lecturer calls the midpoint and interval-identity IIA ``very low''; the slide gives $\approx0.70$--$0.72$, low relative to 0.90 and 0.86.
+\end{itemize}
+\end{notebox}
+
+\begin{casestudy}{Testing an algorithm in Alpaca}
+Price tagging shows the whole workflow. Write down candidate algorithms. For each, pick its intermediate variables. Build base/source pairs whose high-level counterfactual answers are known. Run Boundless DAS at every layer and token position. Compare the best IIA across hypotheses and against controls. Left boundary won with 0.90. The honest conclusion is still ``most likely'', given the hypotheses that were tested.
+\end{casestudy}
+
+\begin{lessonbox}{Lecture takeaway: test algorithms, not just neurons}
+Causal abstraction asks whether a network implements a hypothesised algorithm. Interchange interventions make the question testable, rotations make it work for distributed representations, and IIA scores the fit. A high score is evidence for a hypothesis, conditional on the choices made, not proof that it is the mechanism.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why must the rotation be orthogonal?}
+An orthogonal $R$ preserves Euclidean geometry and is trivially invertible ($R^{-1}=R^\top$), so it does not shrink or stretch the space and the intervened representation can be mapped back exactly.
+\end{qabox}
+\begin{qabox}{Why keep a subspace $\mathbf{Y}_0$?}
+Neurons carry many features. Swapping the whole representation would just replace the base run with the source; $\mathbf{Y}_0$ keeps the part of the base not involved in the hypothesis. Its dimension may be zero.
+\end{qabox}
+\begin{qabox}{Why is the high-level output distribution a delta?}
+The high-level model is a deterministic symbolic algorithm, so a hard interchange intervention gives one counterfactual output, all probability at a single point.
+\end{qabox}
+\begin{qabox}{What is still searched by brute force in Boundless DAS?}
+The intervention site: the layer and, in a language model, the token position.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item An SCM is $(\mathbf V,\mathbf U,P_{\mathbf U},\mathcal F)$; an alignment maps high-level variables to neural variables, with a value map $\tau$.
+\item Interchange interventions copy a variable from a source run into a base run; IIA is the fraction of inputs where the high- and low-level counterfactual outputs agree.
+\item Localist alignments fail on distributed representations: in the rotated $p\wedge q$ network, swapping $H_1$ gives $-0.26$ (False), but swapping in the rotated basis gives $+0.08$ (True).
+\item DAS learns an orthogonal $R$ with cross-entropy against the high-level counterfactual; the model is frozen.
+\item Hierarchical equality, layer 1: DAS 1.00 versus localist 0.73 and brute force 0.60.
+\item Boundless DAS learns subspace boundaries with sigmoid masks annealed as $\beta\to0$.
+\item Alpaca price tagging: left boundary 0.90, left and right 0.86, alternatives $\approx0.70$--$0.72$.
+\item IIA is conditional evidence; intervention is not localization; DAS assumes linearity.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Write the algorithm down before you look for it.
+\item Test in the right basis: rotate before you conclude.
+\item Compare several hypotheses, never just one.
+\item Normalise IIA between a random-rotation baseline and behavioural accuracy.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item In the addition model, base $(2,3,4)$ and source $(1,1,1)$. What is the output after an interchange intervention on $S_1$? On $W$?
+\item In the $p\wedge q$ network, take base $(\mathrm{T},\mathrm{F})$ and source $(\mathrm{T},\mathrm{T})$, and swap $H_2$. Compute $O$ and compare with the high-level counterfactual.
+\item A representation has $D=32$ and the split $\mathbf Y_0/\mathbf Y_1/\mathbf Y_2=24/4/4$. List the boundaries $b_0,\dots,b_3$.
+\item For a mask with $b_j=4$, $b_{j+1}=12$ and $\beta=1$, compute $(\mathbf M_j)_8$ and $(\mathbf M_j)_4$.
+\item Give a base and a source for price tagging, intervening on $Q$ only, where the counterfactual answer is ``No''.
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item On $S_1$: source $S_1=2$, base $W=4$, so $O=6$. On $W$: base $S_1=5$, source $W=1$, so $O=6$.
+\item Swapping $H_2$ takes the source value $1.28$ and keeps the base $H_1=0.94$: $O=0.94+1.28-1.80=0.42$, True. The high-level swap of $V_2$ gives $(\mathrm{T},\mathrm{T})$, True, so they agree for this pair, even though the localist alignment fails for others.
+\item $b_0=0$ and $b_3=D=32$. $\mathbf Y_0$ is the part outside the intervened blocks, so $\mathbf Y_1$ runs from $b_1=24$ to $b_2=28$ and $\mathbf Y_2$ from $b_2=28$ to $b_3=32$.
+\item $(\mathbf M_j)_8=\mathrm{sigmoid}(4)^2\approx0.982^2\approx0.96$; $(\mathbf M_j)_4=\mathrm{sigmoid}(0)\,\mathrm{sigmoid}(8)\approx0.5\times1.0=0.50$.
+\item Base: bounds $[\$2,\$6]$, price $\$4$ ($P=Q=\mathrm{True}$). Source: bounds $[\$1,\$3]$, price $\$4$ ($Q=\mathrm{False}$). Intervening on $Q$ gives $P\wedge Q=\mathrm{False}$: ``No''.
+\end{enumerate}

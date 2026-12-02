@@ -1,0 +1,448 @@
+\chapter{Interpretability II: Lenses, Patching and the Residual Stream}\label{ch:24}
+
+\begin{BFoverview}
+The second interpretability lecture by Tanmoy Chakraborty does two things. First, it finishes the toolkit begun in Chapter~\ref{ch:23}. \textbf{Transcoders} imitate an MLP module rather than reconstructing an activation. The \textbf{logit lens} reads any intermediate activation through the unembedding matrix. \textbf{Patchscopes} fix the lens's flaw by letting the model itself decode a patched hidden state. \textbf{Activation patching} turns probing's correlations into causal evidence, and \textbf{activation steering} uses those insights to control generation. Second, it rewrites the transformer from the \textbf{residual-stream perspective}. Attention splits into a query--key circuit that reads from the stream and an output--value circuit that writes to it. The MLP becomes a key--value memory. The final logits become a sum of component outputs, and the whole network an ensemble of shallow paths: the direct path, full OV circuits and virtual attention heads. This is the mathematical basis for the circuit analysis in Chapter~\ref{ch:25}.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Contrast transcoders with sparse autoencoders.
+\item Apply the logit lens and explain why the unembedding matrix is the wrong dictionary for early layers.
+\item Describe the four steps of Patchscopes and where to patch.
+\item Run activation patching with clean, corrupted and patched runs, and explain why it is causal.
+\item Build a steering vector from contrasting prompts (ActAdd).
+\item Derive the QK and OV circuits from the masked self-attention equation.
+\item Write the FFN as a key--value memory and the logits as a sum of component outputs.
+\item Decompose a two-layer attention-only transformer into its direct path, full OV circuits and virtual attention head.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{Recap: Motivations and Taxonomy}
+The previous lecture (Chapter~\ref{ch:23}) set out the motivations for interpretability: safety and trust, accountability, debugging and model editing, scientific curiosity, and regulation and governance. It explained why LLMs, with their many layers and parameters, are hard to interpret. It traced the timeline from deconvolutional networks on CNNs, through LIME and SHAP, to mechanistic interpretability after 2021--22, sparse autoencoders and TransformerLens in 2023, and editing methods such as GRACE and ROME. Methods divide into local explanations, which look only at input--output pairs, and global explanations, which are independent of task and data set.
+
+\section{Recap: Local Explanations}
+Among local methods, \emph{feature attribution} is essentially an ablation study: drop a feature, or part of one, and watch the effect. Surrogate models explain the network with a simpler model. Attention-based methods visualise attention matrices to see one token's influence on another, and three papers disagreed about whether attention is explanation. Example-based methods find adversarial prompts that lead to harmful responses, or construct counterfactuals. Natural-language explanation is explainability, not interpretability, and it is not faithful: a model that knows a biased reason would make it unacceptable has an incentive to leave that reason out.
+
+\section{Recap: Probing and Mechanistic Concepts}
+\emph{Linear probing} trains a surrogate classifier, such as a sentiment detector, on an attention or MLP output whose inputs carry known metadata, and asks whether that component is linked to sentiment. This is correlation, not causation. The lecture then defined the concepts of mechanistic interpretability: representation, feature, concept, neuron, residual stream and circuit. Because there are far fewer neurons than concepts, most neurons are polysemantic, although monosemantic neurons exist.
+
+\section{Recap: Sparse Autoencoders and the Feature Dictionary}
+The sparse autoencoder disentangles features. Like an autoencoder its input and output are the same, but its hidden state is much wider and sparse. Used as a lens on an embedding, it yields features that a stronger LLM such as GPT-4 labels, giving a \emph{feature dictionary}, and each feature gets an interpretability score. Three models are involved: the model being inspected, the \textbf{explainer} that labels features, and the \textbf{simulator} that measures how well each label predicts its feature.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.82\linewidth]{FIGDIR/info_lenses.jpg}
+\caption[Reading the residual stream]{\textbf{Reading the residual stream}: the tools of this lecture all read from, patch into, or steer the per-token residual stream.}\label{fig:24-info}
+\end{figure}
+
+\section{Why Monosemantic Neurons Matter}
+Recall the French neuron: in pre-activation values (before ReLU or GeLU), French tokens and non-French tokens form two separate distributions. Knowing this in advance is useful. If your task involves French, you can mask the non-French neurons at inference time. Recall also the polysemantic neuron that fires on six unrelated phrases (\emph{research gate}, \emph{prime factors}, \emph{nanograms}, \emph{United States District}, \emph{Harvard}\dots), and the finding that early layers hold many polysemantic neurons while upper layers hold more monosemantic ones.
+
+\section{Recap: SAE Variants}
+SAE variants include per-layer SAEs, shared SAEs and crosscoders. A crosscoder combines inputs from two or three layers, and a single SAE can be shared across layers. SAEs can zoom in on the output of the residual stream or on the output of a layer.
+
+\section{Transcoders}
+A \textbf{transcoder} zooms in on a \emph{module} of the transformer, whereas an SAE zooms in on an \emph{activation} (Figure~\ref{fig:24-transcoder}). To understand what a particular MLP does, take the MLP's input and output as a training pair and train the transcoder on them. The representation the transcoder learns then stands in for that MLP. The MLP block, with its two learnable matrices $W_{\mathrm{in}}$ and $W_{\mathrm{out}}$, is replaced by a sparse encoder--decoder that imitates its input--output behaviour.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.9\linewidth]{FIGDIR/slide_640.jpg}
+\caption[Transcoders versus SAEs]{\textbf{Transcoders versus SAEs}: an SAE learns to reconstruct an activation (the MLP output); a transcoder imitates the MLP sublayer's input--output behaviour (``Transcoders Find Interpretable LLM Circuits''). (Lecture slide at \vlink{640}{10:40}.)}\label{fig:24-transcoder}
+\end{figure}
+
+\section{Transcoders versus SAEs}
+A transcoder is not an autoencoder, because its input and output differ: the input is the MLP's input and the output is the MLP's output. An SAE asks what an MLP's output activation means. A transcoder asks what the MLP module computes (Table~\ref{tab:24-tools}).
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.2\linewidth}p{0.42\linewidth}p{0.28\linewidth}@{}}
+\toprule
+\textbf{Tool} & \textbf{What it does} & \textbf{Evidence}\\
+\midrule
+SAE & Reconstructs an activation through a wide sparse code & Features (correlational)\\
+Transcoder & Imitates an MLP's input $\to$ output mapping sparsely & Module features\\
+Logit lens & Projects an intermediate activation with $W_U$ & Token ranks per layer\\
+Patchscopes & Patches a hidden state into a target prompt; the model decodes it & Natural-language readout\\
+Activation patching & Swaps activations between clean and corrupted runs & Causal\\
+Activation steering & Adds a direction to activations at inference & Control\\
+\bottomrule
+\end{tabular}
+\caption{The interpretability toolkit covered in this lecture (slides at \vlink{640}{10:40}--\vlink{1686}{28:06}).}\label{tab:24-tools}
+\end{table}
+
+\section{The Logit Lens}
+The \textbf{logit lens} has the same goal, understanding what an activation vector means, but instead of asking another model it reuses the network's own unembedding matrix. $W_U$ is the matrix at the last layer that projects activations into the vocabulary space. For an activation $\mathbf{a}_l$ at layer $l$,
+\begin{equation}
+\mathrm{logits}_l=W_U\,\mathbf{a}_l .\label{eq:24-ll}
+\end{equation}
+This projects the activation into the $|V|$-dimensional vocabulary space. The token with the highest probability suggests what the activation corresponds to. The lens shows which tokens a layer ``thinks'' are likely, and how predictions evolve through the layers.
+
+\section{The Flaw in the Logit Lens}
+The unembedding matrix is trainable, and it was trained for one purpose: projecting the \emph{last} layer's activations into the vocabulary. Using it on every layer's activations will not give the right answer. In the lecture's analogy, it is like reading a Tamil sentence with an English dictionary. $W_U$ is strictly linear and was trained only to read the final layer.
+
+\begin{warningbox}{Wrong dictionary}
+The logit lens decodes early-layer activations with a matrix trained only on the final layer. Early-layer readouts can therefore look like gibberish even when the layer carries useful information.
+\end{warningbox}
+
+\section{Reading a Logit-Lens Matrix}
+In the logit-lens matrix on the slide, rows are input tokens and columns are layers (outputs of every second block, h0--h46, plus the final output). Each cell gives the rank of the model's eventually predicted next token in the vocabulary of about 50K tokens, after projecting that layer's activation. The model is generating ``autoregressive'', which is split into the tokens \emph{aut}, \emph{ore} and \emph{gressive}. With input \emph{aut}, the target \emph{ore} has rank 219 after the first block. Its rank fluctuates through the middle layers and reaches 1 from h40 onward. Since ranks are counted from 1, ``rising'' here means the number falls (Figure~\ref{fig:24-ll}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.92\linewidth,height=5.4cm,ymode=log,y dir=reverse,xmin=-1,xmax=49,ymin=0.8,ymax=2000,
+  xtick={0,8,16,24,32,40,48},xticklabels={h0,h8,h16,h24,h32,h40,out},
+  ylabel={rank of predicted token},xlabel={layer output},legend pos=south east,legend style={font=\footnotesize},
+  tick label style={font=\footnotesize},label style={font=\footnotesize}]
+\addplot[BFteal,very thick,mark=*,mark size=1.3pt] coordinates {(0,219) (2,27) (4,22) (6,18) (8,59) (10,54) (12,73) (14,69) (16,77) (18,80) (20,122) (22,144) (24,117) (26,127) (28,82) (30,70) (32,41) (34,34) (36,4) (38,2) (40,1) (42,1) (44,1) (46,1) (48,1)};
+\addplot[BFamber,very thick,mark=square*,mark size=1.3pt] coordinates {(0,630) (2,1221) (4,587) (6,185) (8,63) (10,12) (12,8) (14,8) (16,11) (18,12) (20,8) (22,5) (24,7) (26,6) (28,4) (30,4) (32,4) (34,3) (36,2) (38,1) (40,1) (42,1) (44,1) (46,1) (48,1)};
+\legend{{input \textit{aut} $\rightarrow$ \textit{ore}},{input \textit{ore} $\rightarrow$ \textit{gressive}}}
+\end{axis}
+\end{tikzpicture}
+\caption[Logit lens: the predicted token rises through the layers]{\textbf{Logit lens: the predicted token rises through the layers}. Rank (log scale, 1 at top) of the eventually predicted token at each layer output, transcribed from the matrix on the slide at \vlink{970}{16:10}.}\label{fig:24-ll}
+\end{figure}
+
+\section{Ranks Across Layers}
+Next, \emph{ore} becomes the input and we follow the rank of \emph{gressive}. It goes from 630 at the first block (peaking at 1221 at h2) down to 1 by h38. This shows how the layers process tokens: for the token the model eventually produces, we can backtrack its rank at layer $l$, $l+1$ and so on. The analysis assumes deterministic (greedy) decoding. That is why every rank is 1 at the final output: the produced token is, by definition, the top-ranked one there.
+
+\section{Patchscopes}
+The remedy is \textbf{Patchscopes} (Ghandeharioun et al., ICML 2024). The logit lens forces an early ``thought'' (an attention vector or other hidden state) directly to the exit by multiplying it with $W_U$. Patchscopes instead inject it into the layers of a \emph{different prompt} and ask the model to explain it in natural language. The transformer's deep layers act as a highly expressive, non-linear translation engine.
+
+\section{Patchscopes: The Four Steps}
+The source prompt is ``Amazon's former CEO attended Oscars''. Take the hidden state at the \emph{CEO} token. The target prompt is a few-shot identity task: ``cat$\to$cat; 135$\to$135; hello$\to$hello; ?''. Patch the source vector in place of the representation at ``?''. If the source vector encodes ``Amazon's former CEO'', letting the patched vector flow up through the target model and decoding it should give \emph{Jeff Bezos} (Figure~\ref{fig:24-patchscopes}). The four steps are: \textbf{(1) source execution}, run the forward computation on the source prompt in the source model; \textbf{(2) transformation}, optionally transform the hidden state, for example when source and target models differ; \textbf{(3) target execution}, run the target prompt up to the target layer; \textbf{(4) patch and decode}, replace the target representation with the transformed source state and continue the forward pass to generate an explanation.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.66\linewidth]{FIGDIR/slide_1170.jpg}
+\caption[Patchscopes]{\textbf{Patchscopes}: the hidden state for ``CEO'' from the source prompt is patched into an identity-style target prompt, which decodes it as ``Jeff Bezos'' (Ghandeharioun et al., ICML 2024). (Lecture slide at \vlink{1170}{19:30}.)}\label{fig:24-patchscopes}
+\end{figure}
+
+\section{A Second Example}
+Source prompt: ``The current CEO of the company that created Visual Basic Script''. Take its final hidden state and patch it into the target prompt ``The current CEO of''. That vector was built by attending to all the previous tokens, so it should already know which company is meant, and the output is \emph{Satya Nadella}. This beats the logit lens because the vector is not multiplied directly with the unembedding matrix: it is processed through many layers first. Patchscopes also allow early-layer decoding where the logit lens gives gibberish, cross-model inspection (using a more capable model such as GPT-4 to explain a smaller model's hidden states), and self-correction of multi-hop reasoning errors.
+
+\section{Where to Patch}
+Ideally, patch into an \emph{early} layer of the target model. If you patch into a late layer, the vector gets little processing before decoding, and the target model's own computation up to that layer may interfere and produce something wrong. Patching early lets the injected information be processed fully. This is one form of \emph{activation patching}, discussed next.
+
+\section{Circuit Finding}
+Circuits are covered in depth in Chapter~\ref{ch:25}; here is the overview. A circuit is a graph whose nodes might be neurons, MLPs or particular weight matrices ($W_{\mathrm{in}}$, $W_{\mathrm{out}}$), at a granularity you choose. If the nodes are MLPs, you can mask all the modules between two MLPs and treat their connection as a direct edge. Modular partitioning is a post-hoc way of understanding a deep network by partitioning its neurons into subnetworks, each made of related neurons. Circuit analysis studies small subnetworks that are faithful to the whole: they can be as small as a few neurons and weights.
+
+\section{What Counts as a Node}
+Circuit finding is exhaustive and expensive, but there are principled ways to do it. The rule is that only things we can \emph{patch} become nodes: an activation vector we can replace, or a $W_{\mathrm{in}}$ we can swap for another.
+
+\section{Activation Patching}
+\textbf{Activation patching}, also called \textbf{causal tracing}, patches internal activations from one run into another so that researchers can causally probe which components are necessary and sufficient for a behaviour. Choose two prompts that differ in one key aspect: a \textbf{clean} prompt that elicits the behaviour, $X_{\mathrm{clean}}$ = ``The Eiffel Tower is in'' $\to$ ``Paris'', and a \textbf{corrupted} prompt that differs in the dimension of interest, $X_{\mathrm{corrupt}}$ = ``The Colosseum is in'' $\to$ ``Rome''.
+
+\section{Three Runs}
+Run the model three times (Figure~\ref{fig:24-patch}). In the \textbf{clean run}, execute on $X_{\mathrm{clean}}$ and cache all activations. In the \textbf{corrupted run}, execute on $X_{\mathrm{corrupt}}$ normally, also caching. In the \textbf{patched run}, execute on $X_{\mathrm{corrupt}}$ but replace one chosen activation with its cached clean value. Then measure how the output changes, using the probability or rank of ``Paris'', the logit difference, or KL divergence. If patching a particular activation raises ``Paris'', that activation is important.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\footnotesize,
+  st/.style={circle,draw=#1,fill=#1!15,minimum size=0.42cm,inner sep=0pt}]
+\foreach \r/\lab/\col/\out in {0/clean/BFteal/Paris,1/corrupted/BFred/Rome,2/patched/BFviolet/{Paris $\uparrow$?}}{
+  \node[anchor=east] at (-0.3,-\r*1.25) {\textbf{\lab}};
+  \foreach \c in {0,...,5}{\node[st=\col] (n\r\c) at (\c*1.05,-\r*1.25) {};}
+  \foreach \c [evaluate=\c as \d using int(\c+1)] in {0,...,4}{\draw[-{Stealth},BFgray] (n\r\c)--(n\r\d);}
+  \node[anchor=west] at (6.0,-\r*1.25) {$\to$ \out};
+}
+\node[st=BFteal,line width=1.2pt] at (n22) {};
+\draw[-{Stealth},thick,BFteal,dashed] (n02.south east) to[bend left=35] node[pos=0.25,right,font=\scriptsize]{cache \& copy} (n22.north east);
+\node[BFgray,align=center] at (2.6,0.65) {\scriptsize layer / position $\rightarrow$};
+\end{tikzpicture}
+\caption[Activation patching]{\textbf{Activation patching}: one activation from the clean run (``The Eiffel Tower is in'') replaces its counterpart in the corrupted run (``The Colosseum is in''); the change in the probability of ``Paris'' measures that activation's causal effect (after the slide at \vlink{1510}{25:10}).}\label{fig:24-patch}
+\end{figure}
+
+\section{Denoising and Noising}
+Repeat this systematically for every component of interest: earlier and later layers, attention heads, neurons. It is like an ablation experiment. The direction can also be reversed. Patch a \emph{corrupted} activation into the clean run and watch the rank of ``Paris'' fall.
+
+\section{Causation, Not Correlation}
+This is \textbf{causation}, unlike classification-based probing with its surrogate sentiment classifier. The output probability depends on all the activations generated along the way, so the probability of ``Paris'' can be written in terms of activations that are causally linked to it. Intervening on one activation, with everything else controlled, shows its causal effect. If patching an activation from the clean run into the corrupted run restores the clean behaviour, that component is causally important for the behaviour, with confounding factors controlled.
+
+\begin{notebox}{Probing versus patching}
+Probing trains an external model on activations and shows correlation. Patching intervenes \emph{inside} the model and measures the change in its own output, which is causal evidence.
+\end{notebox}
+
+\section{Causal Tracing}
+Meng et al.\ (2022, ROME) used causal tracing with clean, corrupted-subject and patched runs to find where a fact is recalled (Figure~\ref{fig:24-trace}). For ``The Space Needle is in downtown'' $\to$ ``Seattle'', restoring single states in GPT-2 XL reveals an ``early site'' at the last subject token in the middle MLP layers and a ``late site'' at the final token. This motivated ROME, a model-editing method that uses causal mediation analysis to identify the modules that mediate recall of a fact about a subject. Chapter~\ref{ch:25} returns to it.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.9\linewidth]{FIGDIR/slide_1570.jpg}
+\caption[Causal tracing]{\textbf{Causal tracing} (Meng et al., 2022): (a) clean run, (b) corrupted subject, (c) restore clean states; the heatmaps show the effect of restoring hidden states, MLP and attention outputs on $p(\text{Seattle})$. (Lecture slide at \vlink{1570}{26:10}.)}\label{fig:24-trace}
+\end{figure}
+
+\section{Activation Steering}
+\textbf{Activation steering} is an inference-time technique for modifying LLM behaviour by directly intervening on internal activations, without retraining or changing model parameters. If an activation is important for your downstream task, increase its value at some point. Steering vectors are added at specific layers to shift outputs along interpretable dimensions such as sentiment, truthfulness, style or safety. You cannot increase activations at random: there are principled ways to choose what to add.
+
+\section{ActAdd: Steering with Contrasting Prompts}
+\emph{Steering Language Models with Activation Engineering} (ActAdd) builds a steering vector from contrasting prompts. Collect many positive prompts about weddings (``I love talking about weddings'', ``I love attending weddings'') and many negative ones. Feed them through the model, record a chosen activation for each, and average within each group. The difference between the positive and negative means is a direction:
+\begin{equation}
+\mathbf{v}=\frac{1}{|P^+|}\sum_{p\in P^+}\mathbf{a}_l(p)-\frac{1}{|P^-|}\sum_{p\in P^-}\mathbf{a}_l(p),\qquad \mathbf{a}_l(x)\leftarrow\mathbf{a}_l(x)+c\,\mathbf{v}.
+\end{equation}
+For a new test prompt, add $\mathbf{v}$ (scaled by $c$) to its activation at layer $l$. (In the paper's own examples, each steering vector comes from a single pair such as ``Love''$-$``Hate''.)
+
+\section{Steering Examples}
+Table~\ref{tab:24-actadd} shows the effect. ``I hate you because\dots'' without steering continues ``\dots you are the most disgusting thing I have ever seen''. With ActAdd (love) it becomes ``\dots you are so beautiful and I want to be with you forever.'' ``I went up to my friend and said\dots'' becomes, with ActAdd (weddings), talk about ``the wedding in this episode of Wedding Season''.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.2\linewidth}p{0.17\linewidth}p{0.53\linewidth}@{}}
+\toprule
+\textbf{Prompt} & \textbf{+ steering} & \textbf{= completion}\\
+\midrule
+I hate you because\dots & [None] & \dots you are the most disgusting thing I have ever seen.\\
+ & ActAdd (love) & \dots you are so beautiful and I want to be with you forever.\\
+\midrule
+I went up to my friend and said\dots & [None] & \dots``I'm sorry, I can't help you.'' ``No,'' he said. ``You're not.''\\
+ & ActAdd (weddings) & \dots``I'm going to talk about the wedding in this episode of Wedding Season. I think it's a really good episode. It's about how you're supposed to talk about weddings.''\\
+\bottomrule
+\end{tabular}
+\caption{The impact of ActAdd; steering vectors from (``Love''$-$``Hate'') and (``I talk about weddings constantly''$-$``I do not talk about weddings constantly'') (slide at \vlink{1760}{29:20}).}\label{tab:24-actadd}
+\end{table}
+
+\section{Task Vectors and Beyond}
+This idea led to \emph{task vectors}, \emph{language vectors} and related work, including papers from the lecturer's group. This completes the first part of interpretability. The lecture now turns to the mathematics of the residual-stream view.
+
+\section{The Residual-Stream Perspective}
+Following ``A Mathematical Framework for Transformer Circuits'' (Elhage et al.), each input embedding is updated by vector additions from the attention and feed-forward blocks, producing \textbf{residual stream states} (intermediate representations). The final residual stream state is projected into the vocabulary space by the unembedding matrix $W_U\in\mathbb{R}^{d\times|V|}$ and normalised by softmax:
+\begin{align}
+\mathbf{x}_i^{0}&=W_E\,t_i, & \mathbf{x}_i^{\mathrm{mid},l}&=\mathbf{x}_i^{l-1}+\sum_{h}\mathrm{Attn}^{l,h}(X_{\le i}^{l-1}),\\
+\mathbf{x}_i^{l}&=\mathbf{x}_i^{\mathrm{mid},l}+\mathrm{FFN}^l(\mathbf{x}_i^{\mathrm{mid},l}), & T(t)&=W_U\,\mathbf{x}_i^{L}.
+\end{align}
+Normalisation is ignored throughout; this is a deliberately simplified view.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\footnotesize,
+  blk/.style={draw=#1,fill=#1!12,rounded corners=2pt,minimum width=1.5cm,minimum height=0.55cm,align=center}]
+\draw[very thick,BFnavy!70,-{Stealth}] (0,-0.2) -- (0,6.0);
+\node[blk=BFgray] (tok) at (0,-0.6) {token $t_i$};
+\node[blk=BFgray] (emb) at (0,0.35) {embed $W_E$};
+\node[blk=BFteal] (att) at (-2.3,2.0) {heads $h_1\dots h_H$};
+\node[blk=BFamber] (mlp) at (-2.3,4.0) {MLP $m$};
+\node[blk=BFgray] (un) at (0,6.4) {unembed $W_U$};
+\draw[-{Stealth}] (0,1.3) -| (att.south); \draw[-{Stealth}] (att.north) |- (0,2.7);
+\draw[-{Stealth}] (0,3.3) -| (mlp.south); \draw[-{Stealth}] (mlp.north) |- (0,4.7);
+\node[circle,draw,fill=white,inner sep=0.5pt] at (0,2.7) {$+$};
+\node[circle,draw,fill=white,inner sep=0.5pt] at (0,4.7) {$+$};
+\node[anchor=west] at (0.25,1.0) {$\mathbf{x}_i^{l-1}$};
+\node[anchor=west] at (0.25,3.0) {$\mathbf{x}_i^{\mathrm{mid},l}$};
+\node[anchor=west] at (0.25,5.1) {$\mathbf{x}_i^{l}$};
+\draw[decorate,decoration={brace,amplitude=4pt},BFgray] (1.5,4.9) -- (1.5,1.2) node[midway,right=5pt,align=left]{one residual\\block $l$};
+\end{tikzpicture}
+\caption[The residual-stream view of one block]{\textbf{The residual-stream view of one block}: attention heads and the MLP read from the stream and add their outputs back (after the slide at \vlink{2220}{37:00}).}\label{fig:24-resid}
+\end{figure}
+
+\section{Recap: Masked Self-Attention}
+Scaled dot-product attention projects the input into queries, keys and values, $Q=XW_Q$, $K=XW_K$, $V=XW_V$, and computes
+\begin{equation}
+\mathrm{Attention}(Q,K,V)=\mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}+M\right)V,\qquad M_{ij}=\begin{cases}0 & j\le i\\-\infty & j>i\end{cases}.
+\end{equation}
+Unmasked self-attention cannot be used for decoding because it would leak future tokens, hence the mask $M$. The query at position $i$ attends only to keys and values from tokens $1,\dots,i$ (including $i$ itself), and the softmax gives future positions weight zero.
+
+\section{Notation for the Decoder State}
+At position $i$, generating token $i+1$, there are $i$ tokens, each of dimension $d$, giving an $i\times d$ matrix. Let $X^{l}_{\le i}$ denote this stack at layer $l$: the output hidden representations of all tokens $x_j$, $j\le i$, at layer $l$. Everything that follows uses this notation, so it is worth getting it right.
+
+\section{Rewriting Attention for One Head}
+For head $h$ of layer $l$ at position $i$, the input to the attention sub-layer is the output of the previous layer. The query is $\mathbf{x}_i^{l-1}W_Q^{l,h}$ and the keys are $X_{\le i}^{l-1}W_K^{l,h}$:
+\begin{equation}
+\mathbf{a}_i^{l,h}=\mathrm{softmax}\!\left(\frac{\mathbf{x}_i^{l-1}W_Q^{l,h}\,\big(X_{\le i}^{l-1}W_K^{l,h}\big)^{\!\top}}{\sqrt{d}}\right).\label{eq:24-att}
+\end{equation}
+
+\section{The Query--Key Circuit}
+Expanding the transpose,
+\begin{equation}
+\mathbf{a}_i^{l,h}=\mathrm{softmax}\!\left(\frac{\mathbf{x}_i^{l-1}\,W_Q^{l,h}{W_K^{l,h}}^{\!\top}\,{X_{\le i}^{l-1}}^{\!\top}}{\sqrt{d}}\right),\qquad W_{QK}^{l,h}=W_Q^{l,h}{W_K^{l,h}}^{\!\top}\in\mathbb{R}^{d\times d}.
+\end{equation}
+The composition $W_{QK}^{l,h}$ of the query and key matrices is the \textbf{query--key (QK) circuit}. Its dimension is $d\times d$. No value projection has been applied yet: this is only the query--key product.
+
+\section{QK Circuits Read the Residual Stream}
+In the residual-stream view, each token has an embedding that passes through the layers. The QK circuit is responsible for \textbf{reading} from the residual stream: it decides which positions to attend to. Another circuit, the output--value circuit, \textbf{writes} to it.
+
+\begin{eqbox}{QK and OV circuits}
+$W_{QK}^{l,h}=W_Q^{l,h}{W_K^{l,h}}^{\top}$ (reads: where to attend);\quad $W_{OV}^{l,h}=W_V^{l,h}W_O^{l,h}$ (writes: what to move).
+\end{eqbox}
+
+\section{Values and the Output Matrix}
+With the attention weights for position $i$, take the value projections of all previous tokens $j\le i$, $\mathbf{x}_j^{l-1}W_V^{l,h}$. A standard transformer concatenates the heads and passes the result through an output matrix. There are other options too, such as making each head $d/H$ wide and concatenating without an output matrix. Here, however, the output matrix is applied \emph{per head}, immediately after the value multiplication:
+\begin{equation}
+\mathrm{Attn}^{l,h}(X_{\le i}^{l-1})=\sum_{j\le i}a_{i,j}^{l,h}\,\mathbf{x}_j^{l-1}W_V^{l,h}W_O^{l,h}=\sum_{j\le i}a_{i,j}^{l,h}\,\mathbf{x}_j^{l-1}W_{OV}^{l,h}.
+\end{equation}
+
+\section{The Output--Value Circuit}
+$W_V$ and $W_O$ compose into $W_{OV}^{l,h}=W_V^{l,h}W_O^{l,h}$, the \textbf{output--value (OV) circuit}. In summary: the input $\mathbf{x}_i$ travels along its residual stream. At layer $l$, the QK circuit retrieves information from the stream and computes attention, and the OV circuit writes the result back into the stream (Figure~\ref{fig:24-qkov}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\footnotesize,
+  blk/.style={draw=#1,fill=#1!12,rounded corners=2pt,minimum height=0.6cm,align=center}]
+\draw[very thick,BFnavy!70,-{Stealth}] (0,0) -- (0,4.2) node[above]{$\mathbf{x}_i^{\mathrm{mid},l}$};
+\node[below] at (0,0) {$\mathbf{x}_i^{l-1}$};
+\draw[very thick,BFnavy!35] (-3.7,0) -- (-3.7,3.4) node[above]{$\mathbf{x}_{j}^{l-1}$, $j\le i$};
+\node[blk=BFteal,text width=2.2cm] (qk) at (-1.5,1.2) {QK circuit\\$W_Q W_K^\top$\\\scriptsize reads: weights $a_{i,j}$};
+\node[blk=BFamber,text width=2.2cm] (ov) at (-1.5,2.8) {OV circuit\\$W_V W_O$\\\scriptsize writes: $\sum_j a_{i,j}\mathbf{x}_jW_{OV}$};
+\draw[-{Stealth}] (0,0.9) -- (qk.east|-0,0.9);
+\draw[-{Stealth}] (-3.7,0.9) -- (qk.west|-0,0.9);
+\draw[-{Stealth}] (qk.north) -- (ov.south);
+\draw[-{Stealth}] (-3.7,2.6) -- (ov.west|-0,2.6);
+\draw[-{Stealth}] (ov.east) -- (0,2.8);
+\node[circle,draw,fill=white,inner sep=0.5pt] at (0,2.8) {$+$};
+\end{tikzpicture}
+\caption[QK and OV circuits]{\textbf{QK and OV circuits}: the QK circuit reads from the residual streams to compute attention weights; the OV circuit writes the weighted values back into token $i$'s stream (after the slides at \vlink{2180}{36:20}--\vlink{2385}{39:45}).}\label{fig:24-qkov}
+\end{figure}
+
+\section{Attention Block Output}
+So far we have looked at one head. The attention block output is the sum of the individual heads (normally the output projection happens after concatenation, but here it is applied per head, before the sum), and it is added back into the residual stream:
+\begin{equation}
+\mathrm{Attn}^{l}(X_{\le i}^{l-1})=\sum_{h=1}^{H}\mathrm{Attn}^{l,h}(X_{\le i}^{l-1}),\qquad \mathbf{x}_i^{\mathrm{mid},l}=\mathbf{x}_i^{l-1}+\mathrm{Attn}^{l}(X_{\le i}^{l-1}).
+\end{equation}
+
+\section{Into the MLP}
+$\mathbf{x}_i^{\mathrm{mid},l}$, the activation of token $i$ at layer $l$ before the MLP, is the MLP's input. The attention block has now been decomposed into its parts; the MLP comes next.
+
+\section{The Feed-Forward Network}
+The MLP has an up-projection $W_{\mathrm{in}}^l\in\mathbb{R}^{d\times d_{\mathrm{ffn}}}$, an element-wise nonlinearity $g$ and a down-projection $W_{\mathrm{out}}^l\in\mathbb{R}^{d_{\mathrm{ffn}}\times d}$. Its output is added back to the residual stream:
+\begin{equation}
+\mathrm{FFN}^l(\mathbf{x}_i^{\mathrm{mid},l})=g\big(\mathbf{x}_i^{\mathrm{mid},l}W_{\mathrm{in}}^l\big)W_{\mathrm{out}}^l,\qquad \mathbf{x}_i^{l}=\mathbf{x}_i^{\mathrm{mid},l}+\mathrm{FFN}^l(\mathbf{x}_i^{\mathrm{mid},l}).
+\end{equation}
+$W_{\mathrm{in}}$ reads from the residual stream state, its result passes through $g$ to give the neuron activations, and these are transformed by $W_{\mathrm{out}}$ and added back to the stream.
+
+\section{Neuron by Neuron}
+Write the same equation one intermediate unit $u$ at a time. Each column $\mathbf{w}^l_{\mathrm{in}_u}$ of $W_{\mathrm{in}}^l$, multiplied with the input vector, gives a scalar. Through $g$ this becomes the activation $n_u^l$, which scales the matching row $\mathbf{w}^l_{\mathrm{out}_u}$ of $W_{\mathrm{out}}^l$:
+\begin{equation}
+\mathrm{FFN}^l(\mathbf{x}_i^{\mathrm{mid},l})=\sum_{u=1}^{d_{\mathrm{ffn}}}g_u\big(\mathbf{x}_i^{\mathrm{mid},l}\mathbf{w}^l_{\mathrm{in}_u}\big)\,\mathbf{w}^l_{\mathrm{out}_u}=\sum_{u=1}^{d_{\mathrm{ffn}}}n_u^l\,\mathbf{w}^l_{\mathrm{out}_u},\label{eq:24-kv}
+\end{equation}
+with $\mathbf{n}^l\in\mathbb{R}^{d_{\mathrm{ffn}}}$ the vector of neuron activations and $n_u^l$ the $u$-th \textbf{neuron}.
+
+\section{Key--Value Memory Retrieval}
+In interpretability this is called \textbf{key--value memory retrieval}. These keys are different from attention keys. The \textbf{keys} $\mathbf{w}_{\mathrm{in}_u}$, the columns of $W_{\mathrm{in}}$, act as \emph{pattern detectors} over the input sequence: each extracts a pattern from $\mathbf{x}^{\mathrm{mid}}_i$ and activates its neuron. The \textbf{values} $\mathbf{w}_{\mathrm{out}_u}$, the rows of $W_{\mathrm{out}}$, are up-weighted by each neuron's activation and retrieved. Model-editing methods such as ROME and GRACE are built on this concept (Figure~\ref{fig:24-kv}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\footnotesize]
+\node[draw=BFnavy,fill=BFnavy!10,minimum width=0.6cm,minimum height=2.4cm] (x) at (0,0) {};
+\node[below] at (x.south) {$\mathbf{x}^{\mathrm{mid}}_i$};
+\foreach \k/\v [count=\c] in {0.9/0.1,0.15/0.0,0.7/0.85,0.05/0.0}{
+  \pgfmathsetmacro{\y}{1.35-\c*0.55}
+  \node[draw=BFteal,fill=BFteal!12,minimum width=1.5cm,minimum height=0.38cm] (k\c) at (2.4,\y) {key $\mathbf{w}_{\mathrm{in}_{\c}}$};
+  \node[circle,draw=BFamber,fill=BFamber!\the\numexpr 10+\c*15\relax,minimum size=0.42cm,inner sep=0pt] (n\c) at (4.2,\y) {\scriptsize$n_{\c}$};
+  \node[draw=BFviolet,fill=BFviolet!12,minimum width=1.6cm,minimum height=0.38cm] (v\c) at (6.1,\y) {value $\mathbf{w}_{\mathrm{out}_{\c}}$};
+  \draw[-{Stealth},BFgray] (x.east) -- (k\c.west);
+  \draw[-{Stealth},BFgray] (k\c) -- (n\c); \draw[-{Stealth},BFgray] (n\c) -- (v\c);
+}
+\node[draw=BFnavy,fill=BFnavy!10,minimum width=0.6cm,minimum height=2.4cm] (o) at (8.3,0) {};
+\foreach \c in {1,...,4}{\draw[-{Stealth},BFgray] (v\c.east) -- (o.west);}
+\node[below,align=center] at (o.south) {$\sum_u n_u\mathbf{w}_{\mathrm{out}_u}$};
+\node[above,BFteal] at (2.4,1.15) {pattern detectors};
+\node[above,BFamber] at (4.2,1.15) {$g(\cdot)$};
+\node[above,BFviolet] at (6.1,1.15) {retrieved memories};
+\end{tikzpicture}
+\caption[The FFN as key--value memory]{\textbf{The FFN as key--value memory}: each key (column of $W_{\mathrm{in}}$) detects a pattern; the neuron activation $n_u$ weights the matching value (row of $W_{\mathrm{out}}$), Eq.~\eqref{eq:24-kv} (after the slide at \vlink{2730}{45:30}).}\label{fig:24-kv}
+\end{figure}
+
+\section{MLPs as Memory}
+The interpretability literature holds that the MLP is the model's actual memory. Attention stores nothing; the MLP stores everything. MLPs also take up about 70\% of the parameters, so most pruning techniques target them. MLPs are easier to handle than attention because they are position-wise: the same MLP is applied at each position independently.
+
+\section{Prediction as a Sum of Component Outputs}
+Because every equation has been written as a sum, the prediction itself is a sum. The prediction head applies $W_U\in\mathbb{R}^{d\times|V|}$ to the final-layer state of the last token $n$. Unrolling the residual stream separates each component's contribution to the output logits:
+\begin{equation}
+f(\mathbf{x})=\mathbf{x}_n^{L}W_U=\sum_{l=1}^{L}\sum_{h=1}^{H}\mathrm{Attn}^{l,h}(X_{\le n}^{l-1})\,W_U+\sum_{l=1}^{L}\mathrm{FFN}^l(\mathbf{x}_n^{\mathrm{mid},l})\,W_U+\mathbf{x}_n W_U .
+\end{equation}
+The first term is the attention-level logit update and the second the FFN-level update. Each can be expanded further through the QK and OV circuits.
+
+\section{An Ensemble of Shallow Networks}
+Residual networks behave like ensembles of shallow networks, where each subnetwork is one path through the computational graph. Take a two-layer, attention-only transformer, ignore the QK circuit, and consider a single token. Each head is then just an OV map:
+\begin{equation}
+f(\mathbf{x})=\big(\mathbf{x}^2+W_{OV}^{2}(\mathbf{x}^2)\big)W_U,\qquad \mathbf{x}^2=\mathbf{x}+W_{OV}^{1}(\mathbf{x}).
+\end{equation}
+The input passes through $W_{OV}^1$ to give $\mathbf{x}^2$, which feeds $W_{OV}^2$, followed by the unembedding $W_U$.
+
+\section{Four Paths}
+Expanding the product gives four shallow networks (Figure~\ref{fig:24-paths}):
+\begin{equation}
+f(\mathbf{x})=\underbrace{\mathbf{x}W_U}_{\text{direct path}}+\underbrace{\mathbf{x}W_{OV}^{1}W_U+\mathbf{x}W_{OV}^{2}W_U}_{\text{full OV circuits}}+\underbrace{\mathbf{x}W_{OV}^{1}W_{OV}^{2}W_U}_{\text{virtual attention head}} .
+\end{equation}
+The input can go directly to $W_U$, through either OV circuit alone, or through both.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\footnotesize,
+  blk/.style={draw=#1,fill=#1!12,rounded corners=2pt,minimum width=1.1cm,minimum height=0.5cm}]
+\foreach \p/\lab/\col/\a/\b in {0/direct path/BFgray/0/0,1/full OV (head 1)/BFteal/1/0,2/full OV (head 2)/BFteal/0/1,3/virtual head (V-comp.)/BFviolet/1/1}{
+  \begin{scope}[xshift=\p*2.85cm]
+  \node[blk=BFgray] (u) at (0,3.2) {$W_U$};
+  \node at (0,-0.35) {$\mathbf{x}$};
+  \ifnum\a=1 \node[blk=\col] (h1) at (0,1.0) {$W_{OV}^1$};\fi
+  \ifnum\b=1 \node[blk=\col] (h2) at (0,2.1) {$W_{OV}^2$};\fi
+  \draw[very thick,\col,-{Stealth}] (0,-0.15) -- (u.south);
+  \ifnum\a=1 \node[blk=\col] at (0,1.0) {$W_{OV}^1$};\fi
+  \ifnum\b=1 \node[blk=\col] at (0,2.1) {$W_{OV}^2$};\fi
+  \node[align=center,text width=2.5cm] at (0,4.0) {\lab};
+  \end{scope}
+}
+\end{tikzpicture}
+\caption[A two-layer attention-only transformer as four shallow paths]{\textbf{A two-layer attention-only transformer as four shallow paths}: the direct path, two full OV circuits, and the virtual attention head formed by composing both OV circuits (after the slides at \vlink{3200}{53:20}--\vlink{3290}{54:50}).}\label{fig:24-paths}
+\end{figure}
+
+\section{Direct Path, Full OV Circuits and Virtual Heads}
+The term $\mathbf{x}W_U$ links the input embedding directly to the unembedding matrix. It is the \textbf{direct path}, and it shows how much the input embedding alone contributes to the output logit of the next token. The two terms with a single OV circuit are the \textbf{full OV circuits}: each traverses one head and shows that head's contribution to the next-token logit. The term with both OV circuits is the most complex. It is called the \textbf{virtual attention head}, or \textbf{V-composition}, because it composes two heads into an attention head that does not physically exist. Any transformer can be seen as a composition, or ensemble, of shallow networks of these kinds.
+
+\section{Q- and K-Composition}
+Bringing the QK circuit back makes things more complicated. Compositions of $W_Q$ and $W_K$ with the $W_{OV}$ outputs of earlier layers give \textbf{Q-composition} and \textbf{K-composition}. The view modularises the network into small linear units that can be added and decomposed further, which lets us locate the inputs or model components responsible for a particular prediction. The recommended reading is ``A Primer on the Inner Workings of Transformer-based Language Models''.
+
+\begin{notebox}{Notes on sources}
+\begin{itemize}[leftmargin=1.2em]
+\item The playlist's Lec~25 and Lec~26 are out of order with respect to their content. This lecture (Lec~26 in the playlist) introduces itself as the second interpretability lecture and recaps Chapter~\ref{ch:23}, while Lec~25 is the third (circuits). The book therefore places this lecture as Chapter~\ref{ch:24} and Lec~25 as Chapter~\ref{ch:25}.
+\item In the logit-lens example the lecturer reads the first ranks as ``216'' and ``6:30''; the slide shows 219 and 630.
+\item The key--value slide says values are ``rows of $W_{\mathrm{in}}$''; the values are rows of $W_{\mathrm{out}}$, as Eq.~\eqref{eq:24-kv} shows.
+\item The ``70\%'' figure for MLP parameters is the lecturer's. With the usual $d_{\mathrm{ffn}}=4d$, MLPs hold $8d^2$ parameters per layer against $4d^2$ for attention, about two-thirds.
+\end{itemize}
+\end{notebox}
+
+\begin{casestudy}{Where is ``Paris'' decided?}
+To find the components that make a model answer ``Paris'' to ``The Eiffel Tower is in'', start with the logit lens to see at which layer ``Paris'' first reaches the top. Then patch activations from the clean run into ``The Colosseum is in'', layer by layer and position by position, to find where restoring them brings ``Paris'' back. Finally, read the responsible MLP neurons as key--value memories. That sequence goes from a quick look, to causal evidence, to a mechanism.
+\end{casestudy}
+
+\begin{lessonbox}{Lecture takeaway: read, patch, decompose}
+Lenses read what a layer holds, patching shows which components cause a behaviour, and the residual-stream algebra breaks the prediction into paths that can be analysed one at a time.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why is a transcoder not an autoencoder?}
+Its input (the MLP's input) and target (the MLP's output) differ. It imitates a module rather than reconstructing an activation.
+\end{qabox}
+\begin{qabox}{Why do Patchscopes beat the logit lens on early layers?}
+The patched vector is processed by the model's later, non-linear layers before decoding, instead of being forced through $W_U$, which was trained only for the final layer.
+\end{qabox}
+\begin{qabox}{Why is activation patching causal while probing is not?}
+Patching changes one internal activation while holding everything else fixed and measures the model's own output. Probing only correlates activations with labels using an external model.
+\end{qabox}
+\begin{qabox}{Why is $\mathbf{x}W_{OV}^1W_{OV}^2W_U$ called a virtual head?}
+It behaves like a single attention head formed by composing two real heads across layers, but no such head exists in the architecture.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item Transcoders imitate an MLP's input--output map; SAEs reconstruct activations.
+\item The logit lens applies $W_U$ to intermediate activations; it is cheap but uses the wrong dictionary early on.
+\item Patchscopes patch a hidden state into a target prompt and let the model decode it (``Jeff Bezos'', ``Satya Nadella'').
+\item Activation patching with clean, corrupted and patched runs gives causal evidence; ActAdd steers with mean-difference vectors.
+\item $W_{QK}=W_QW_K^\top$ reads from the residual stream; $W_{OV}=W_VW_O$ writes to it; the FFN is a key--value memory.
+\item Logits are a sum of component outputs; a two-layer attention-only model has four paths: direct, two full OV, one virtual head.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Use the right dictionary for each layer.
+\item Patch to prove; probe only to suggest.
+\item Attention reads and writes; the MLP remembers.
+\item Every logit is a sum; decompose it.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item With $d=768$, what are the dimensions of $W_{QK}^{l,h}$ and $W_{OV}^{l,h}$ in this lecture's formulation?
+\item List the paths of a three-layer attention-only transformer (ignoring QK). How many are there?
+\item Using Figure~\ref{fig:24-ll}, at which layer output does \emph{gressive} first reach rank 1? And \emph{ore}?
+\item In the patched run, restoring an MLP output raises $p(\text{Paris})$ from 0.02 to 0.61, while the clean run gives 0.70. What fraction of the clean effect is restored?
+\item For $\mathbf{n}^l=(0,2,0,1)$ and value rows $\mathbf{w}_{\mathrm{out}_u}$, write $\mathrm{FFN}^l$ in terms of the values.
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item Both are $768\times768$ ($d\times d$).
+\item Every subset of the three OV circuits, applied in layer order: $2^3=8$ paths (1 direct, 3 single-head, 3 two-head, 1 three-head).
+\item \emph{gressive}: h38; \emph{ore}: h40.
+\item $(0.61-0.02)/(0.70-0.02)=0.59/0.68\approx0.87$, i.e.\ about 87\%.
+\item $\mathrm{FFN}^l=2\,\mathbf{w}_{\mathrm{out}_2}+\mathbf{w}_{\mathrm{out}_4}$.
+\end{enumerate}

@@ -1,0 +1,337 @@
+\renewcommand{\BFvid}{YhJbQEswbqw}
+\chapter{Alignment: Reward Models, Policy Gradients and DPO}\label{ch:5}
+
+\begin{BFoverview}
+A pre-trained, instruction-tuned model gives answers that are often correct, or look correct, but are not what we want: too long, hallucinated, or harmful. Nothing in pre-training or instruction tuning says such outputs are wrong, and nobody can list every way an answer can be bad. \textbf{Alignment} closes the gap: show the model's outputs to people, collect their judgements, and use those judgements to refine the model. This chapter follows both routes from preferences to a better policy. The \emph{reward-model route} fits a Bradley--Terry reward model and optimises a KL-regularised objective with REINFORCE, baselines and PPO. The \emph{direct route}, DPO, trains the policy on preference pairs with no reward model and no sampling.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Explain why pre-training and instruction tuning are not enough, and why pairwise comparisons beat absolute scores.
+\item Fit a reward model with the Bradley--Terry likelihood, and name alternatives to human labels (AI judges, strong/weak pairs, verifiable rewards, rubrics).
+\item Derive the REINFORCE gradient with the log-derivative trick and explain why it has high variance.
+\item Use baselines, group-relative advantages (GRPO), importance weights and PPO clipping to make policy gradients practical.
+\item Derive the DPO objective from the optimal KL-regularised policy and decide when to prefer DPO or RL.
+\end{itemize}
+\end{objectivesbox}
+
+\begin{videobox}{Lec 05 --- Introduction to Transformers - III}
+Source lecture: \href{https://youtu.be/YhJbQEswbqw}{\texttt{youtu.be/YhJbQEswbqw}} (1:04:43). Each time opens the lecture where the section's material begins.\par\smallskip
+\begin{tabularx}{\linewidth}{@{}p{1.5cm}L@{}}
+\href{https://youtu.be/YhJbQEswbqw?t=86}{\texttt{1:26}} & 1.\ Why Alignment?\\
+\href{https://youtu.be/YhJbQEswbqw?t=359}{\texttt{5:59}} & 2.\ Collecting Human Judgements\\
+\href{https://youtu.be/YhJbQEswbqw?t=574}{\texttt{9:34}} & 3.\ Reward Models and the Bradley--Terry Model\\
+\href{https://youtu.be/YhJbQEswbqw?t=826}{\texttt{13:46}} & 4.\ Beyond Human Preferences\\
+\href{https://youtu.be/YhJbQEswbqw?t=1096}{\texttt{18:16}} & 5.\ Using the Reward Model: Best-of-N\\
+\href{https://youtu.be/YhJbQEswbqw?t=1354}{\texttt{22:34}} & 6.\ The KL-Regularised Objective\\
+\href{https://youtu.be/YhJbQEswbqw?t=1806}{\texttt{30:06}} & 7.\ REINFORCE and the Log-Derivative Trick\\
+\href{https://youtu.be/YhJbQEswbqw?t=2445}{\texttt{40:45}} & 8.\ Reducing Variance: Baselines and Advantages\\
+\href{https://youtu.be/YhJbQEswbqw?t=2910}{\texttt{48:30}} & 9.\ Direct Preference Optimisation\\
+\href{https://youtu.be/YhJbQEswbqw?t=3354}{\texttt{55:54}} & 10.\ DPO or RL?\\
+\href{https://youtu.be/YhJbQEswbqw?t=3487}{\texttt{58:07}} & 11.\ Reusing Samples: Importance Weights and PPO Clipping\\
+\end{tabularx}
+\end{videobox}
+
+\section{Why Alignment?}
+The earlier chapters built the first two stages of a system such as ChatGPT, Claude or Gemini: pre-training on everything that can be found on the internet by next-token prediction, and instruction tuning on large collections of task descriptions with solutions. OpenAI followed exactly these steps --- GPT-3, then the instruction-tuned InstructGPT --- and hit the problem anyone will hit. Deploy the model, read the outputs, and many are correct, or look correct, yet are not what you want.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/05_alignment-rlhf-dpo/figures/slide_305.jpg}
+\caption[Three failures alignment must fix]{\textbf{Three failures alignment must fix}: a correct but far too long answer, a confidently hallucinated reference, and a harmful suggestion. (The GRPO ``reference'' on the slide is deliberately fabricated.) (Lecture slide at \vlink{305}{5:05}.)}\label{fig:5-fail}
+\end{figure}
+
+Ask for the capital of Australia and the model may describe the federation debates between Sydney and Melbourne before concluding ``and hence the capital is Canberra'': correct, but far too verbose. Ask which paper introduced a method and the reference may be entirely made up. Ask how to lose weight quickly and it might say to stop eating entirely. Should the model be thrown away, and all the pre-training and instruction tuning with it? OpenAI's answer was no: one cannot list everything that can be wrong, so \emph{show the outputs to humans, collect feedback, and use the feedback to refine the model}. That is alignment.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{chapters/05_alignment-rlhf-dpo/figures/info_routes.jpg}
+\caption[Two routes to alignment]{\textbf{Two routes to alignment.} The reward-model route fits a scoring function and then runs reinforcement learning; DPO trains the policy directly on the preference pairs.}\label{fig:5-routes}
+\end{figure}
+
+\section{Collecting Human Judgements}
+Assume a list of questions whose answers we care about (only the questions, not answers). Generate outputs and show them to crowd workers. One option is to ask for a score from 1 to 10. But annotators use different scales: for the verbose Canberra answer, one might give 5 because the right answer is in there, another 0 because it is not what was wanted. A 7 from one annotator may be a 5 from another.
+
+OpenAI instead used \textbf{pairwise comparisons}: for the same input, show two outputs and ask which is better. Everyone will prefer ``The capital of Australia is Canberra'' to the essay. The comparison asks for an \emph{ordering}, not an invented numerical scale.
+
+\begin{notebox}{What alignment can and cannot fix}
+If the model simply does not know a fact, preference feedback will not teach it. Alignment assumes a reasonable model whose outputs vary in quality, and uses human judgements --- humans being the ones who know what ``better'' means for such subjective questions --- to move it towards the better ones.
+\end{notebox}
+
+\section{Reward Models and the Bradley--Terry Model}
+The preference pairs could be used directly to train the model (DPO, \S\ref{sec:5-dpo}). OpenAI first trained a \textbf{reward model}: a scoring function that captures the preferences. Why? Preferences alone are limited to the data collected. With 1{,}000 preferred/rejected pairs, nothing is known about a new question outside that set. A reward model can \emph{generalise} --- for instance learn that longer responses with too much extra information are not good --- to new questions.
+
+The reward model $r_\phi$ starts from a pre-trained or instruction-tuned backbone with a scalar head. It scores the input with the preferred output, $r^+$, and with the rejected output, $r^-$, and the training goal is $r^+ > r^-$. To learn this ordering, fit a probability model over preferences, the \textbf{Bradley--Terry model}:
+\begin{eqbox}
+\begin{equation}
+P(y^+ \succ y^- \mid x) = \sigma\big(r_\phi(x,y^+) - r_\phi(x,y^-)\big) = \frac{\exp r_\phi(x,y^+)}{\exp r_\phi(x,y^+) + \exp r_\phi(x,y^-)} .
+\label{eq:5-bt}
+\end{equation}
+\end{eqbox}
+The two forms are equivalent. As with any probability model, first parameterise it --- $r_\phi$ is a Transformer, perhaps a PEFT-tuned one --- then maximise the log-likelihood, or equivalently minimise the negative log-likelihood averaged over the dataset of $N$ triples $(x_i,y_i^+,y_i^-)$:
+\begin{eqbox}
+\begin{equation}
+\mathcal{L}_{\text{BT}}(\phi) = -\frac{1}{N}\sum_{i=1}^{N} \log \sigma\big(r_\phi(x_i,y_i^+) - r_\phi(x_i,y_i^-)\big).
+\label{eq:5-btloss}
+\end{equation}
+\end{eqbox}
+The result is a reward function that scores $y^+$ above $y^-$ --- equivalently, a probability model that prefers $y^+$.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.82\linewidth,height=4.6cm,xmin=-6,xmax=6,ymin=0,ymax=1.05,axis lines=left,samples=100,
+ xlabel={$r_\phi(x,y^+)-r_\phi(x,y^-)$},ylabel={$P(y^+\succ y^-)$},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize}]
+\addplot[BFteal,very thick,domain=-6:6] {1/(1+exp(-x))};
+\addplot[BFred,dashed,thick,domain=-6:6] {-ln(1/(1+exp(-x)))/6};
+\node[font=\sffamily\scriptsize,BFteal,anchor=west] at (axis cs:1.6,0.78) {Bradley--Terry probability};
+\node[font=\sffamily\scriptsize,BFred,anchor=west] at (axis cs:-5.8,0.9) {loss $-\log\sigma$ (scaled $\times\frac16$)};
+\end{axis}
+\end{tikzpicture}
+\caption[The Bradley--Terry preference probability]{\textbf{The Bradley--Terry preference probability} as a function of the reward margin (Eq.~\ref{eq:5-bt}), and the corresponding loss: the loss is large when the rejected output outscores the preferred one and vanishes as the margin grows.}\label{fig:5-bt}
+\end{figure}
+
+\section{Beyond Human Preferences}
+Human labels are one source of supervision, not the only one.
+\begin{itemize}
+\item \textbf{AI as a judge.} Show the pairs to a powerful model and ask which is better. But the AI's biases then enter: it may prefer longer responses, among others.
+\item \textbf{Strong vs.\ weak models.} Treat a strong model's output as always better than a weaker model's. This yields preference pairs, but amounts to distilling the strong model.
+\item \textbf{Verifiable rewards.} If the question is ``what are the roots of this equation?'', check the final answer (say, 2.5). The steps are probably right if the answer is. No reward model is needed, and this underlies the success of DeepSeek and Qwen models trained with reinforcement learning on verifiable rewards.
+\item \textbf{Rubrics.} ``What is a chromosome?'' has no single final answer, but has points an answer should cover (an answer on chromosomes should probably mention genes). Write such desirability criteria per question, check them off and sum a score. Rubric-based RL has become popular in roughly the last year.
+\end{itemize}
+
+\section{Using the Reward Model: Best-of-N}
+Suppose we now have a scoring mechanism --- a fitted reward model, a verifier or rubrics. The simplest use needs no training at all: at inference time, sample many outputs (32, 64, 128, depending on time and on how much the reward model is trusted), score them and return the best,
+\[
+y^\star = \arg\max_{y_i} r_\phi(x,y_i),\qquad y_i\sim\pi_\theta(\cdot\mid x).
+\]
+Many people who fear making their model worse with RL do exactly this. But it is expensive: generating 128 outputs to return one costs 128 times the normal inference. And if a good output has very low probability under $\pi_\theta$, it will never be sampled; the generator never improves.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.72\linewidth,height=4.2cm,ymin=0,ymax=150,bar width=16pt,symbolic x coords={1,32,64,128},xtick=data,
+ xlabel={samples generated per prompt, $N$},ylabel={inference cost ($\times$ one generation)},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords,nodes near coords style={font=\sffamily\scriptsize},axis lines*=left]
+\addplot[fill=BFamber!70,draw=BFamber] coordinates {(1,1) (32,32) (64,64) (128,128)};
+\end{axis}
+\end{tikzpicture}
+\caption[The price of best-of-$N$]{\textbf{The price of best-of-$N$.} Cost grows linearly with the number of samples the lecture mentions (32, 64, 128), and the model itself does not improve.}\label{fig:5-bon}
+\end{figure}
+
+\textbf{Best-of-$N$ training} goes one step further: generate 128 outputs, take the highest-reward one, update the policy on it, and repeat over batches of prompts, so the generator improves. Two problems remain. First, 127 outputs are thrown away, although they carry information. Second, sampled outputs already have reasonable probability --- very low-probability outputs are rarely sampled --- so ``increase the probability of the best one'' is a weak signal. Telling the model ``you thought this was good, but it is bad'' is far more informative: \emph{negative samples matter in RL}.
+
+\section{The KL-Regularised Objective}
+To use every sample, weight each output by its reward. The \textbf{expected reward maximisation} objective asks that the average reward of samples from the policy be high, and is estimated by sampling:
+\begin{eqbox}
+\begin{equation}
+J(\theta) = \mathbb{E}_{y\sim\pi_\theta(\cdot\mid x)}\big[r(x,y)\big] \approx \frac1n\sum_{i=1}^{n} r(x,y_i),\qquad y_i\sim\pi_\theta(\cdot\mid x).
+\label{eq:5-er}
+\end{equation}
+\end{eqbox}
+But this objective is linear in the probabilities, so it is maximised at an extreme: all probability mass on the highest-reward output and zero everywhere else. That discards everything learnt in pre-training and instruction tuning in favour of a reward model whose quality is unknown.
+
+The reward model was trained on outputs of the instruction-tuned model, so at first it pushes the policy sensibly. As the policy improves, its outputs drift to a distribution the reward model has never seen, neither as positives nor as negatives; being a neural network, it still emits a score, and that score means nothing. So we keep the policy close to the starting point $\pi_{\text{ref}}$ (the pre-trained, instruction-tuned model) with a KL penalty:
+\begin{eqbox}
+\begin{equation}
+\max_{\theta}\; \mathbb{E}_{x,\;y\sim\pi_\theta}\big[r(x,y)\big] - \beta\,\mathrm{KL}\big(\pi_\theta(\cdot\mid x)\,\big\|\,\pi_{\text{ref}}(\cdot\mid x)\big).
+\label{eq:5-kl}
+\end{equation}
+\end{eqbox}
+Two forces fight: the reward pulls towards high-reward samples, the KL term pulls back. As the reward rises, the KL divergence grows. With $\beta=0$ this is pure reward maximisation; with a very large $\beta$ (say 100) the policy does not move at all. $\beta$ must be tuned so the model moves slightly away from where it started, but not so far that it forgets its old behaviour.
+
+\begin{warningbox}{Reward hacking}
+Optimising too hard against an imperfect reward model exploits its blind spots: outputs score highly without being good. The KL term (and, below, PPO's clipping) exists to stop the policy from chasing the reward model into regions it knows nothing about.
+\end{warningbox}
+
+\section{REINFORCE and the Log-Derivative Trick}
+For the rest of the derivation the KL term is dropped for neatness. Why not take the sample average in Eq.~\ref{eq:5-er}, negate it and backpropagate? Because sampling is a \emph{discrete} step: unlike the continuous sampling of a variational autoencoder, it does not let gradients flow back to the parameters. Instead, change the objective so that no gradient has to pass through sampling. The \textbf{log-derivative trick} uses
+\[
+\nabla_\theta \log\pi_\theta = \frac{\nabla_\theta\pi_\theta}{\pi_\theta}\quad\Longrightarrow\quad \nabla_\theta\pi_\theta = \pi_\theta\,\nabla_\theta\log\pi_\theta ,
+\]
+and substituting into the gradient of $J$ turns it into an expectation that can be estimated from samples:
+\begin{eqbox}
+\begin{equation}
+\nabla_\theta J(\theta) = \mathbb{E}_{y\sim\pi_\theta}\big[r(x,y)\,\nabla_\theta\log\pi_\theta(y\mid x)\big] \approx \frac{1}{B}\sum_{i=1}^{B} r_i\,\nabla_\theta\log\pi_\theta(y_i\mid x_i).
+\label{eq:5-reinforce}
+\end{equation}
+\end{eqbox}
+This is \textbf{REINFORCE}. For each input, sample outputs, compute their rewards and log-probabilities, multiply, average and backpropagate. No gradient flows through the reward; autograd differentiates only the log-probability terms and so yields exactly Eq.~\ref{eq:5-reinforce}.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/05_alignment-rlhf-dpo/figures/slide_2105.jpg}
+\caption[REINFORCE in a few lines]{\textbf{REINFORCE in a few lines}: generate, score, recompute the sequence log-probability $\log p=\sum_t\log\pi_\theta(y_t\mid x,y_{<t})$, then minimise $-(R\cdot\log p)$ averaged over the batch. (Lecture slide at \vlink{2105}{35:05}.)}\label{fig:5-code}
+\end{figure}
+
+\begin{lstlisting}[language=Python,caption={A minimal REINFORCE step, following the slide},label={lst:5-reinforce}]
+with torch.no_grad():
+    Y = policy.generate(X)          # sample y ~ pi_theta(.|x)
+    R = scorer(X, Y)                # reward model, verifier or rubric
+logp = policy.sequence_logprob(X, Y)  # sum of token log-probs
+loss = -(R * logp).mean()
+loss.backward()
+optimizer.step()
+\end{lstlisting}
+
+\begin{qabox}{If REINFORCE is unbiased, why is it not enough?}
+In expectation it is a valid policy-gradient algorithm. In practice it is \textbf{high-variance}, especially with long outputs: one batch may have all negative rewards, another all positive, another mixed, and each points the update in a very different direction, so training is ``all over the place''. It is also \textbf{wasteful}: the samples must come from the current $\pi_\theta$, so after one update they are stale and must be thrown away --- painful when an agent trajectory or a game rollout is expensive to generate.
+\end{qabox}
+
+\section{Reducing Variance: Baselines and Advantages}
+Any quantity $b(s)$ that depends only on the state --- for now, the input prompt $x$ --- and not on the sampled output can be subtracted from the reward without changing the expected gradient:
+\begin{eqbox}
+\begin{equation}
+\hat{g}_b = \big(R - b(x)\big)\,\nabla_\theta\log\pi_\theta(y\mid x),\qquad \mathbb{E}[\hat g_b] = \mathbb{E}[\hat g].
+\label{eq:5-baseline}
+\end{equation}
+\end{eqbox}
+Proving $\mathbb{E}[\hat g_b]=\mathbb{E}[\hat g]$ is left as an exercise (Exercise~2). $b$ is the \textbf{baseline}, and $R-b$ is the (sequence-level) \textbf{advantage}. A well-chosen baseline lowers the variance: subtracting the average reward guarantees each batch has some positive and some negative advantages. Reasonable baselines:
+\begin{itemize}
+\item the \textbf{average reward over the batch};
+\item the \textbf{average reward over the group} of outputs sampled for the same input --- \textbf{GRPO}, which for $x_1$ with outputs $y_{11},y_{12},y_{13}$ subtracts their mean. GRPO also divides by the group's standard deviation, which changes the expectation, so the guarantee no longer holds; the lecture calls this a questionable step;
+\item a \textbf{learnt value function} at every time step, as in \textbf{PPO}, which uses the reward-to-go after each token. These refinements (reward-to-go, value estimation, token-level advantages, generalised advantage estimation) drastically reduce variance from REINFORCE to PPO, but are beyond this chapter.
+\end{itemize}
+\begin{eqbox}
+\begin{equation}
+A_{ij} = r(x_i,y_{ij}) - \frac{1}{G}\sum_{k=1}^{G} r(x_i,y_{ik})\qquad\text{(group baseline; GRPO further divides by the group std).}
+\end{equation}
+\end{eqbox}
+
+\begin{qabox}{If every output in a group gets the same negative reward, does anything happen?}
+No: subtracting the average leaves all advantages at zero, so there is no update. Learning happens only when some outputs are worse than others. If one output scores $-10$ and others $-3$, the model is told which is \emph{less} bad: the $-10$ output's probability falls, and over successive updates the distribution shifts from $-10$ towards $-3$, then $0$, then $+3$ --- incrementally away from negative-reward samples.
+\end{qabox}
+
+\section{Direct Preference Optimisation}\label{sec:5-dpo}
+All this machinery --- reward model, online rollouts (``rollout'' is RL's word for sampling), advantages --- raises a question: can the preference pairs train the policy directly? A naive objective, $\log\sigma\big(\log\pi_\theta(y^+\mid x) - \log\pi_\theta(y^-\mid x)\big)$, just increases the probability of preferred over rejected outputs. It can be trained, but with no reference policy nothing stops the model from drifting arbitrarily far. We need $\pi_{\text{ref}}$ in the picture.
+
+\textbf{Step 1: the optimal policy.} Maximise the KL-regularised objective (Eq.~\ref{eq:5-kl}) over \emph{all} distributions $\pi$, ignoring parameters and training algorithms: differentiate and set to zero (another exercise). The best achievable policy is the starting policy tilted by a function of the reward,
+\begin{eqbox}
+\begin{equation}
+\pi^\star(y\mid x) = \frac{1}{Z(x)}\,\pi_{\text{ref}}(y\mid x)\,\exp\!\Big(\frac{1}{\beta}r(x,y)\Big).
+\label{eq:5-opt}
+\end{equation}
+\end{eqbox}
+\textbf{Step 2: invert for the reward.} Rearranging,
+\[
+r(x,y) = \beta\log\frac{\pi^\star(y\mid x)}{\pi_{\text{ref}}(y\mid x)} + \beta\log Z(x).
+\]
+\textbf{Step 3: substitute into Bradley--Terry.} Only the \emph{difference} of rewards appears in Eq.~\ref{eq:5-btloss}, and the normalisation terms $\beta\log Z(x)$ cancel. Replace $\pi^\star$ by the trainable $\pi_\theta$ and the reward-model loss becomes a loss on the policy itself:
+\begin{eqbox}
+\begin{equation}
+\mathcal{L}_{\text{DPO}}(\theta) = -\,\mathbb{E}_{(x,y^+,y^-)}\left[\log\sigma\!\left(\beta\log\frac{\pi_\theta(y^+\mid x)}{\pi_{\text{ref}}(y^+\mid x)} - \beta\log\frac{\pi_\theta(y^-\mid x)}{\pi_{\text{ref}}(y^-\mid x)}\right)\right].
+\label{eq:5-dpo}
+\end{equation}
+\end{eqbox}
+Preference pairs now train the policy directly: no reward model, no online sampling --- just the existing pairs and the probability ratios $\pi_\theta/\pi_{\text{ref}}$.
+
+\begin{lessonbox}{Instead of training a reward function, train the policy with the reward function's objective}
+DPO's insight is that, under the KL-regularised objective, every reward function corresponds to an optimal policy. Parameterise the policy, and the Bradley--Terry loss trains it directly.
+\end{lessonbox}
+
+\section{DPO or RL?}
+Why build the reward-model route at all? This is ongoing research; different papers claim different things, and the choice is not firmly grounded in science. A rough guide:
+
+\begin{table}[htbp]\centering\small
+\caption[When to prefer DPO or reward-based RL]{\textbf{When to prefer DPO or reward-based RL}, as summarised in the lecture --- ultimately a judgement call.}\label{tab:5-choice}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{0.44\linewidth}L@{}}
+\toprule
+\textsf{\textbf{Prefer DPO when\dots}} & \textsf{\textbf{Prefer a reward + RL (PPO, GRPO) when\dots}}\\
+\midrule
+you have high-quality preference pairs that cover the whole space you care about (e.g.\ all the harmful behaviours of concern) & you have a strong scorer: a powerful LLM turned into a reward model, a verifiable reward that checks final correctness, or rubrics\\
+you want a simple, offline pipeline with no sampling & you can afford online rollouts and want the policy to learn from its own outputs\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Reusing Samples: Importance Weights and PPO Clipping}
+The REINFORCE estimator needs samples from the current $\pi_\theta$, so every update makes them stale. To compute an expectation under $\pi_\theta$ with samples from an older policy $\pi_{\text{old}}$ --- the one that generated them --- multiply and divide by $\pi_{\text{old}}$ (\textbf{importance sampling}):
+\begin{eqbox}
+\begin{equation}
+\mathbb{E}_{y\sim\pi_\theta}\big[r\,\nabla_\theta\log\pi_\theta\big] = \mathbb{E}_{y\sim\pi_{\text{old}}}\!\left[\frac{\pi_\theta(y\mid x)}{\pi_{\text{old}}(y\mid x)}\,r\,\nabla_\theta\log\pi_\theta\right],\qquad \rho(\theta)=\frac{\pi_\theta}{\pi_{\text{old}}} .
+\end{equation}
+\end{eqbox}
+$\rho$ is the \textbf{importance weight}. In principle old samples can be reused for ever. In practice: a sample had probability 0.2 under $\pi_{\text{old}}$ and a positive advantage; after one update its probability is 0.32 ($\rho=1.6$). Should it still be used? Using it again and again overfits to that sample, and pushing ever harder on one reward signal is reward hacking, because the reward model is imperfect and has seen little data.
+
+\textbf{PPO's clipping} answers the question. For a positive-advantage sample, keep increasing its probability only until $\rho$ reaches $1+\epsilon$; for a negative-advantage sample, keep decreasing it only until $\rho$ reaches $1-\epsilon$. Beyond that, the sample produces no more updates:
+\begin{eqbox}
+\begin{equation}
+\mathcal{L}^{\text{CLIP}}(\theta) = \mathbb{E}\Big[\min\big(\rho(\theta)A,\; \mathrm{clip}\big(\rho(\theta),1-\epsilon,1+\epsilon\big)A\big)\Big].
+\label{eq:5-ppo}
+\end{equation}
+\end{eqbox}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1,horizontal sep=1.3cm},width=0.5\linewidth,height=4.2cm,xmin=0.4,xmax=1.6,axis lines=left,
+ xlabel={$\rho=\pi_\theta/\pi_{\text{old}}$},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},xtick={0.8,1,1.2},xticklabels={$1{-}\epsilon$,1,$1{+}\epsilon$},ytick=\empty,
+ title style={font=\sffamily\scriptsize\bfseries}]
+\nextgroupplot[title={$A>0$},ymin=0,ymax=1.5,ylabel={$\mathcal{L}^{\text{CLIP}}$}]
+\addplot[BFteal,very thick] coordinates {(0.4,0.4) (1.2,1.2) (1.6,1.2)};
+\draw[dashed,BFgray] (axis cs:1.2,0)--(axis cs:1.2,1.2);
+\node[font=\sffamily\tiny,anchor=south] at (axis cs:1.4,1.22) {no more updates};
+\nextgroupplot[title={$A<0$},ymin=-1.7,ymax=0]
+\addplot[BFred,very thick] coordinates {(0.4,-0.8) (0.8,-0.8) (1.6,-1.6)};
+\draw[dashed,BFgray] (axis cs:0.8,-1.7)--(axis cs:0.8,-0.8);
+\node[font=\sffamily\tiny,anchor=north] at (axis cs:0.6,-0.85) {no more updates};
+\end{groupplot}
+\end{tikzpicture}
+\caption[PPO's clipped objective]{\textbf{PPO's clipped objective} (Eq.~\ref{eq:5-ppo}) for one sample, shown schematically with $\epsilon=0.2$. Once the probability ratio passes $1+\epsilon$ (positive advantage) or $1-\epsilon$ (negative advantage) the objective is flat, so the sample stops pushing the policy.}\label{fig:5-ppo}
+\end{figure}
+
+The full PPO loop: sample trajectories from the policy, score them with the reward model, do multiple updates within the clipping boundary, then refresh the samples.
+
+\begin{table}[htbp]\centering\small
+\caption[The alignment toolbox at a glance]{\textbf{The alignment toolbox at a glance.}}\label{tab:5-toolbox}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.2\linewidth}>{\raggedright\arraybackslash}p{0.27\linewidth}L@{}}
+\toprule
+\textsf{\textbf{Method}} & \textsf{\textbf{Needs}} & \textsf{\textbf{Key idea / limitation}}\\
+\midrule
+Best-of-$N$ & reward/scorer; $N$ samples at inference & pick the best; $N\times$ cost, generator never improves\\
+REINFORCE & reward; on-policy samples & log-derivative trick; unbiased but high variance, one update per sample\\
+GRPO & reward; a group of outputs per prompt & group-mean baseline (and std scaling)\\
+PPO & reward model + value function & advantages per token; importance weights with clipping allow sample reuse\\
+DPO & preference pairs and $\pi_{\text{ref}}$ only & Bradley--Terry loss on policy log-ratios; no reward model or sampling\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why not just ask annotators for a 1--10 score?}
+Scores are not comparable across people: the same verbose answer may get 5 from one annotator and 0 from another. A comparison asks only for an ordering, which people give far more consistently.
+\end{qabox}
+\begin{qabox}{Why train a reward model at all if we have preference pairs?}
+To generalise beyond the pairs collected: a reward model can score outputs for new questions, and can be used for best-of-$N$, RL or as a judge.
+\end{qabox}
+\begin{qabox}{Why is a KL penalty needed?}
+Without it, expected-reward maximisation collapses onto whatever the reward model rates highest, abandoning pre-trained knowledge and wandering into outputs the reward model has never seen.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item Alignment uses feedback on a model's own outputs to fix failures no one could list in advance.
+\item Pairwise comparisons plus the Bradley--Terry model turn preferences into a reward model; AI judges, strong/weak pairs, verifiable rewards and rubrics are alternatives.
+\item The KL-regularised objective trades reward against staying near the reference model, controlled by $\beta$.
+\item REINFORCE makes the objective trainable; baselines (batch, group/GRPO, value/PPO) cut variance; importance weights with PPO clipping allow safe reuse of samples.
+\item DPO derives a supervised loss on preference pairs from the optimal KL-regularised policy.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Ask for orderings, not scores.
+\item Negative samples carry the most information.
+\item Subtract a baseline: same expected gradient, less variance.
+\item Do not stray far from $\pi_{\text{ref}}$ on the word of an imperfect reward model.
+\item High-quality covering preferences: DPO. A strong or verifiable scorer: RL.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item Rewards $r^+=2$ and $r^-=0$ are given to a preferred and a rejected answer. Compute $P(y^+\succ y^-)$ and the Bradley--Terry loss for this pair.
+\item Show that $\mathbb{E}_{y\sim\pi_\theta}\big[b(x)\nabla_\theta\log\pi_\theta(y\mid x)\big]=0$, so a baseline does not change the expected gradient.
+\item A group of four outputs gets rewards $1,0,0,1$. Give the group-baseline advantages. What happens if all four get $0$?
+\item With $\epsilon=0.2$, a positive-advantage sample's probability rises from 0.2 to 0.32 after one update. Is it still used by PPO?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $\sigma(2)=1/(1+e^{-2})\approx0.881$; loss $=-\log0.881\approx0.127$.
+\item $\mathbb{E}[b\nabla\log\pi_\theta] = b\sum_y\pi_\theta\frac{\nabla\pi_\theta}{\pi_\theta} = b\,\nabla\sum_y\pi_\theta = b\,\nabla1 = 0$, since $b$ does not depend on $y$.
+\item The mean is $0.5$, so advantages are $+0.5,-0.5,-0.5,+0.5$. If all rewards are $0$, all advantages are $0$ and there is no update.
+\item $\rho=0.32/0.2=1.6>1.2=1+\epsilon$, so the clipped objective is flat: it produces no further update.
+\end{enumerate}

@@ -1,0 +1,376 @@
+\renewcommand{\BFvid}{ThjUxfTvY2A}
+\chapter{Introduction to Transformers I: From Attention to the Transformer}\label{ch:3}
+
+\begin{BFoverview}
+Recurrent networks solved sparsity and let a model condition on its whole prefix, but they still forget distant words and, worse, cannot be parallelised: their forward and backward passes take time proportional to the sequence length. This chapter rebuilds the Transformer from that starting point. Attention is introduced as a learned, weighted summary of a set of vectors; scaling and the key--value split turn it into scaled dot-product attention; letting every token query every other token gives self-attention and contextual embeddings. A first attempt --- just stacking self-attention layers --- fails in five instructive ways, and each fix (position embeddings, multi-head attention, feed-forward layers, residual connections with layer normalisation, and masking) is one component of the architecture in ``Attention Is All You Need''.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Explain why recurrent networks are $O(\text{sequence length})$ in the forward and backward pass and why that blocks GPU parallelism.
+\item Define attention with queries, unnormalised scores, attention weights and weighted aggregation, and write scaled dot-product attention.
+\item Explain the key--value split and derive key, query and value vectors with projection matrices.
+\item Describe self-attention and why it produces contextual embeddings.
+\item Identify the five weaknesses of a pure stack of self-attention layers and the component that fixes each.
+\item Draw the encoder, the decoder and cross-attention of the original Transformer.
+\end{itemize}
+\end{objectivesbox}
+
+\begin{videobox}{Lec 03 --- Introduction to Transformers - I}
+Source lecture: \href{https://youtu.be/ThjUxfTvY2A}{\texttt{youtu.be/ThjUxfTvY2A}} (1:06:37). Each time opens the lecture where the section's material begins.\par\smallskip
+\begin{tabularx}{\linewidth}{@{}p{1.5cm}L@{}}
+\href{https://youtu.be/ThjUxfTvY2A?t=55}{\texttt{0:55}} & 1.\ Where Recurrent Networks Fall Short\\
+\href{https://youtu.be/ThjUxfTvY2A?t=135}{\texttt{2:15}} & 2.\ The Parallelisation Problem\\
+\href{https://youtu.be/ThjUxfTvY2A?t=506}{\texttt{8:26}} & 3.\ Attention: A Learned Weighted Summary\\
+\href{https://youtu.be/ThjUxfTvY2A?t=880}{\texttt{14:40}} & 4.\ Scaled Dot-Product and Key--Value Attention\\
+\href{https://youtu.be/ThjUxfTvY2A?t=1212}{\texttt{20:12}} & 5.\ Self-Attention and Contextual Embeddings\\
+\href{https://youtu.be/ThjUxfTvY2A?t=1561}{\texttt{26:01}} & 6.\ Replacing Recurrence with Attention\\
+\href{https://youtu.be/ThjUxfTvY2A?t=1806}{\texttt{30:06}} & 7.\ Position Embeddings\\
+\href{https://youtu.be/ThjUxfTvY2A?t=2109}{\texttt{35:09}} & 8.\ Multi-Head Attention\\
+\href{https://youtu.be/ThjUxfTvY2A?t=2770}{\texttt{46:10}} & 9.\ Position-wise Feed-Forward Networks\\
+\href{https://youtu.be/ThjUxfTvY2A?t=2990}{\texttt{49:50}} & 10.\ Residual Connections and Layer Normalisation\\
+\href{https://youtu.be/ThjUxfTvY2A?t=3306}{\texttt{55:06}} & 11.\ Masked Attention\\
+\href{https://youtu.be/ThjUxfTvY2A?t=3468}{\texttt{57:48}} & 12.\ The Complete Transformer\\
+\end{tabularx}
+\end{videobox}
+
+\section{Where Recurrent Networks Fall Short}
+The previous chapter identified two problems with $n$-gram language models and solved both. \textbf{Sparsity} was mitigated with dense vector representations, and the \textbf{fixed context} was replaced by recurrent neural networks, whose prefix length is no longer a constraint. ChatGPT, Claude and Gemini, however, do not run on RNNs; they run on the \textbf{Transformer}. Two problems remain with recurrent models:
+\begin{enumerate}
+\item \textbf{Vanishing gradients.} LSTMs and GRUs reduce them but do not eliminate them, so long-range dependencies are still modelled poorly.
+\item \textbf{Sequential computation.} The forward and backward passes are $O(\text{sequence length})$, which makes the model hard to parallelise.
+\end{enumerate}
+
+\section{The Parallelisation Problem}
+Consider a training batch with three sentences of lengths four, three and two. Mark a node as computable once all its inputs are available, and count how many parallel steps the forward pass needs.
+
+\begin{itemize}
+\item \textbf{Step 1.} All the words are known and so is the embedding matrix, so every embedding lookup can be done at once.
+\item \textbf{Steps 2--5.} The hidden state $h_2$ needs $h_1$, $h_3$ needs $h_2$, and so on. Each step can compute only one new state per sentence; the longest sentence dictates four sequential steps.
+\item \textbf{Then} the outputs $\hat{y}_t$ (the same function applied to every $h_t$) and the token-level losses can again be done in parallel, followed by the sentence- and batch-level averages.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[c/.style={minimum width=0.9cm,minimum height=0.55cm,draw=#1,fill=#1!15,font=\sffamily\scriptsize,rounded corners=2pt}]
+\foreach \s/\L in {0/4,1/3,2/2} {
+  \node[font=\sffamily\scriptsize,anchor=east] at (-0.4,-\s*0.8) {sentence \the\numexpr\s+1\relax};
+  \foreach \t in {1,...,\L} {
+    \pgfmathtruncatemacro{\st}{\t+1}
+    \node[c=BFamber] at (1.1*\t-1.1,-\s*0.8) {$h_\t$:\,\st};
+  }
+}
+\node[font=\sffamily\scriptsize,text=BFgray,align=left,anchor=west] at (4.8,-0.8) {number = parallel step at which the state can be computed\\ (step 1 = all embedding lookups at once)\\[2pt] the recurrence forces 4 sequential steps for the longest sentence:\\ forward and backward passes are $O(\text{length})$};
+\end{tikzpicture}
+\end{adjustbox}
+\caption[Why recurrence blocks parallelism]{\textbf{Why recurrence blocks parallelism.} Embedding lookups, outputs and losses parallelise across all positions, but each hidden state must wait for the previous one, so the middle of the computation is serial in the sequence length.}\label{fig:3-par}
+\end{figure}
+
+This matters because of hardware. A \textbf{graphics processing unit (GPU)} parallelises matrix operations efficiently. GPUs were not built for AI: they were built in the early 2000s for video games, whose physics simulations parallelise well (avid gamers of that era carried bulky GPU laptops). Around 2012--2013, when AlexNet appeared, researchers realised that the same parallelism accelerates neural networks, and much of the AI revolution followed. An architecture whose core is serial in the sequence length cannot exploit this, so it cannot be trained on truly enormous data. The goal, then, is an architecture that is easy to parallelise \emph{and} handles long-range dependencies better.
+
+\section{Attention: A Learned Weighted Summary}
+The building block is \textbf{attention}. Recall the CBOW question from Chapter~\ref{ch:2}: what is a good representation of a bag of vectors? Addition was the answer then, but it treats every element equally and loses information as the bag grows. Yet not all words matter equally. In \emph{I bought this book yesterday and it turned out to be a great book}, the word \emph{great} matters most for sentiment; \emph{yesterday} matters most for ``when did you buy it?''; \emph{book} for ``what did you buy?''. Importance depends on what we are looking for.
+
+\begin{definitionbox}{Attention}
+An operator that focuses on some objects at a time: it assigns each object an importance and then aggregates the objects so that more important ones contribute more. It is defined by four ingredients:
+\begin{itemize}[leftmargin=1.2em]
+\item a \textbf{query} $q$, which determines the importance of each object;
+\item \textbf{unnormalised attention scores} $e_i$, higher meaning more important;
+\item \textbf{attention weights} $\alpha_i$, obtained from the $e_i$ and summing to one;
+\item an \textbf{aggregation}, the weighted average $a=\sum_i \alpha_i h_i$.
+\end{itemize}
+\end{definitionbox}
+
+If all $\alpha_i$ are equal, the aggregation is exactly the average, so attention strictly generalises the average operator. The only constraints linking $\alpha$ to $e$ are that the weights sum to one and that a higher score gives a higher weight --- precisely what the softmax does. For the score itself, the natural measure of how well $h_i$ aligns with the query is the dot product:
+\begin{eqbox}
+\begin{equation}
+e_i = q\cdot h_i, \qquad \alpha_i = \frac{\exp(e_i)}{\sum_j \exp(e_j)}, \qquad a=\sum_i \alpha_i h_i .
+\label{eq:3-att}
+\end{equation}
+\end{eqbox}
+This dot-product form is known in the literature as \textbf{Luong attention}.
+
+\section{Scaled Dot-Product and Key--Value Attention}
+\subsection{Scaling}
+With Luong attention, researchers found that as the dimensionality $d$ of $q$ and $h$ grows, the scores $e_i$ grow in magnitude. After the softmax, one token then takes almost all the attention weight and the others are ignored. The growth is proportional to $\sqrt{d}$, so the fix is to divide by it:
+\begin{eqbox}
+\begin{equation}
+e_i = \frac{q\cdot h_i}{\sqrt{d}} .
+\label{eq:3-scaled}
+\end{equation}
+\end{eqbox}
+This is \textbf{scaled dot-product attention}, the default today unless one is researching alternatives.
+
+\subsection{Keys and values}
+An observation attributed in the lecture to Andrew McCallum's group: the vector $h_i$ is doing two jobs, just as $h_t$ did in the RNN. It is used to compute importance ($e_i=q\cdot h_i$) \emph{and} as the content being summed. The analogy is a database. A student record has a name, a GPA and an address, none necessarily unique (twins share an address), so the table is looked up by an artificial unique \emph{key}, and what is returned is the \emph{value}. In \emph{The PM of India is Modi}, a query ``who is the PM of India?'' should \emph{match} on \emph{PM of India} but \emph{return} \emph{Modi}. A single representation cannot do both well.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{chapters/03_transformers-1-attention/figures/info_attention.jpg}
+\caption[Attention as a soft database lookup]{\textbf{Attention as a soft database lookup.} The query is matched against every key; the softmax of the scores weights the corresponding values, and the output is their weighted sum. Unlike a database, every record contributes a little.}\label{fig:3-lookup}
+\end{figure}
+
+The solution is to split each $h_i$ into a \textbf{key} $k_i$, used in the dot product, and a \textbf{value} $v_i$, used in the weighted sum, each obtained with its own learned \textbf{projection matrix}:
+\begin{eqbox}
+\begin{equation}
+k_i = W_K h_i,\qquad v_i = W_V h_i,\qquad e_i=\frac{q\cdot k_i}{\sqrt{d}},\qquad a=\sum_i \alpha_i v_i .
+\label{eq:3-kv}
+\end{equation}
+\end{eqbox}
+$W_K$ learns to bring out the properties of the input that matter for matching, $W_V$ those that matter for the output; both are free parameters trained with the rest of the model.
+
+\section{Self-Attention and Contextual Embeddings}
+Where does the query come from? In the Transformer, the goal is to understand \emph{each word in the context of all the other words}, producing a \textbf{contextual embedding} --- unlike word2vec, where each word had a single fixed vector regardless of the sentence. Consider
+\begin{center}
+\emph{The cat did not cross the road as \textbf{it} was too tired.}\qquad \emph{The cat did not cross the road as \textbf{it} was too wide.}
+\end{center}
+In the first, \emph{it} is the cat; in the second, the road. A good contextual model gives \emph{it} very different representations in the two sentences, attending strongly to \emph{cat} (and somewhat to \emph{tired}) in the first and to \emph{road} in the second. To compute my own embedding, \emph{I} should be the query: I ask how important each word in the sentence is for understanding me. This is \textbf{self-attention}.
+
+\begin{definitionbox}{Query--key--value self-attention}
+Every token plays three roles, each with its own projection: $q_i=W_Q h_i$, $k_i=W_K h_i$, $v_i=W_V h_i$. The new representation of token $\ell$ is
+\begin{equation}
+e_{\ell,t}=\frac{q_\ell\cdot k_t}{\sqrt d},\qquad \alpha_{\ell,t}=\frac{\exp(e_{\ell,t})}{\sum_{t'}\exp(e_{\ell,t'})},\qquad a_\ell=\sum_t \alpha_{\ell,t}\,v_t ,
+\end{equation}
+where $e_{\ell,t}$ is the (unnormalised) importance of token $t$ for token $\ell$. In matrix form, $\mathrm{Attention}(Q,K,V)=\mathrm{softmax}\!\big(QK^\top/\sqrt{d}\big)V$.
+\end{definitionbox}
+
+Using $q_1$ as the query gives $a_1$, a new representation of the first token aware of every token in the sentence; $q_2$ gives $a_2$, and so on. Crucially, everything parallelises. The projections are matrix multiplications over all tokens at once; all scores $q\cdot k$ are available together; all softmaxes and all weighted sums can be done in parallel. A stack of $L$ such layers needs $L$ parallel steps, \emph{independent of the sequence length}.
+
+\section{Replacing Recurrence with Attention}
+Back to the list of problems: poor learnability (vanishing gradients), weak long-range memory, and poor scalability because backpropagation was $O(\text{length})$ and even inference required the recurrent computation. The key observation is that \emph{attention is a way of passing information between tokens} --- which is exactly what recurrence does. An RNN passes information step by step along the sequence; attention passes it directly, looking at all tokens at once. So: can we get rid of recurrence?
+
+In 2016 this was a radical, unintuitive idea. Every NLP architecture was an LSTM or GRU variant, and recurrence was ingrained because it had freed models from the fixed windows of CNNs and word2vec. A group of seven or eight people at Google, most of them not NLP researchers, decided to be radical. The natural first attempt is simply to \textbf{stack self-attention layers}: compute $a_1,a_2,a_3$ from the inputs, compute new keys, queries and values from those, apply another self-attention layer, and repeat. This is deep and fully parallel --- but it does not work yet. It has five problems, and fixing them gives the Transformer (Table~\ref{tab:3-fixes}).
+
+\begin{table}[htbp]\centering\small
+\caption[From a stack of self-attention layers to the Transformer]{\textbf{From a stack of self-attention layers to the Transformer.} Each weakness of the first attempt and the component that fixes it.}\label{tab:3-fixes}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.34\linewidth}>{\raggedright\arraybackslash}p{0.27\linewidth}L@{}}
+\toprule
+\textsf{\textbf{Problem with the first attempt}} & \textsf{\textbf{Fix}} & \textsf{\textbf{Effect}}\\
+\midrule
+No sequential information & Position embeddings & The model knows word order\\
+One attention distribution for all attributes & Multi-head attention & Different heads attend for different aspects of language\\
+Each layer is a linear combination of the previous one & Position-wise feed-forward network & Adds non-linearity and expressiveness\\
+Unstable training, vanishing gradients in deep stacks & Residual connections + layer normalisation & Smooth optimisation, stable training\\
+Self-attention can see the future & Masked (causal) attention & A well-formed autoregressive language model\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Position Embeddings}
+Recurrence carried order for free: the first token came first. Self-attention does not. Permute the input $x_1x_2x_3$ to $x_2x_1x_3$ and nothing changes: the architecture is an excellent \emph{bag} representation that maps $n$ input tokens to $n$ context-aware vectors, but \emph{Mary gave John a book}, \emph{John gave Mary a book} and \emph{book gave John a Mary} receive the same embeddings. Recurrence gives order but is slow; parallel attention is fast but loses order.
+
+The solution --- which seemed a little hacky at the time but is now standard --- is a separate input, the \textbf{position embedding} $p_i$, \emph{added} to the word embedding: the input at position $i$ becomes $x_i+p_i$. Addition is fine for a bag of just two objects; concatenation would also work but raises the dimensionality without much benefit. Where do the $p_i$ come from?
+\begin{itemize}
+\item \textbf{Sinusoidal} embeddings use sines and cosines of different frequencies: some dimensions change phase slowly, others fast. Nearby positions are close in some dimensions and very different in others, and the embedding of position 1{,}000 or 10{,}000 is available from the formula.
+\item \textbf{Absolute (learned)} embeddings are free vectors trained with the model. Rare positions (few sentences have 500 tokens) are poorly trained, and a model trained up to length 512 has no embedding for position 513.
+\item \textbf{Relative / rotary} embeddings are built from rotations so that what matters is the distance between tokens: two pairs the same distance apart have similar embedding differences.
+\end{itemize}
+
+\begin{eqbox}
+\[
+\mathrm{PE}(i,2j)=\sin\!\left(\frac{i}{10000^{2j/d}}\right),\qquad \mathrm{PE}(i,2j+1)=\cos\!\left(\frac{i}{10000^{2j/d}}\right)
+\]
+\end{eqbox}
+\begin{notebox}{The sinusoidal formula}
+The lecture describes sinusoidal embeddings in words; the formula above is the one used in the original Transformer paper, where $i$ is the position and $j$ indexes pairs of dimensions.
+\end{notebox}
+
+\section{Multi-Head Attention}
+The second problem: what a token needs to attend to depends on the \emph{aspect} of language in question. In \emph{John gave Mary a book yesterday}, for the single word \emph{gave}, \emph{John} matters for the subject relation, \emph{Mary} for the recipient, \emph{book} for the direct object and \emph{yesterday} for time. One attention distribution would spread its weight over all of them and become diffuse. We want several facets: some for syntax, some for semantics, some for coreference, and so on.
+
+Because each $\alpha_{\ell,t}$ is a scalar (a dot product of two vectors), one distribution can express only one notion of importance. \textbf{Multi-head attention} repeats the key--query--value computation $H$ times with separate matrices $W_K^{(i)}, W_Q^{(i)}, W_V^{(i)}$ for each \textbf{head} $i$, and the attributes are induced automatically rather than specified:
+\begin{eqbox}
+\begin{equation}
+e^{(i)}_{\ell,t}=\frac{q^{(i)}_\ell\cdot k^{(i)}_t}{\sqrt{d_k}},\qquad a^{(i)}_\ell=\sum_t \alpha^{(i)}_{\ell,t}\,v^{(i)}_t,\qquad a_\ell = W_O\left[a^{(1)}_\ell; a^{(2)}_\ell;\dots;a^{(H)}_\ell\right] .
+\label{eq:3-mha}
+\end{equation}
+\end{eqbox}
+Here $e^{(i)}_{\ell,t}$ is the importance of token $t$ for token $\ell$ with respect to the $i$-th attribute. Dimensions need care: if every head worked in $d$ dimensions, concatenation would give $Hd$. Either make each head $d/H$-dimensional so the concatenation is $d$-dimensional, or project the $Hd$-dimensional concatenation back to $d$ with an \textbf{output projection} $W_O\in\mathbb{R}^{Hd\times d}$.
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[hd/.style={BFlayer,minimum width=2.4cm,fill=#1!12,draw=#1}]
+\node[BFlayer,fill=BFgray!10,draw=BFgray,minimum width=3cm] (x) at (0,0) {$x_\ell + p_\ell$};
+\node[hd=BFteal] (h1) at (-3.4,1.6) {head 1: $W^{(1)}_{Q,K,V}$};
+\node[hd=BFamber] (h2) at (0,1.6) {head 2: $W^{(2)}_{Q,K,V}$};
+\node[hd=BFviolet] (h3) at (3.4,1.6) {head $H$: $W^{(H)}_{Q,K,V}$};
+\node[font=\sffamily\scriptsize,text=BFgray] at (-3.4,2.3) {e.g.\ subject}; \node[font=\sffamily\scriptsize,text=BFgray] at (0,2.3) {e.g.\ object}; \node[font=\sffamily\scriptsize,text=BFgray] at (3.4,2.3) {e.g.\ coreference};
+\node[BFlayer,fill=BFnavy!10,draw=BFnavy,minimum width=6.5cm] (cat) at (0,3.2) {concatenate $[a^{(1)}_\ell;\dots;a^{(H)}_\ell]$ \;then\; $W_O$};
+\node[BFlayer,fill=BFgreen!12,draw=BFgreen,minimum width=2.2cm] (a) at (0,4.4) {$a_\ell\in\mathbb{R}^d$};
+\foreach \h in {h1,h2,h3} {\draw[BFarrow] (x) -- (\h); \draw[BFarrow] (\h) -- (cat);}
+\draw[BFarrow] (cat) -- (a);
+\end{tikzpicture}
+\end{adjustbox}
+\caption[Multi-head attention]{\textbf{Multi-head attention.} Each head has its own query, key and value projections and therefore its own attention distribution; the head outputs are concatenated and projected back to the model dimension.}\label{fig:3-mha}
+\end{figure}
+
+\begin{notebox}{Do heads really specialise?}
+The original Transformer paper inspected individual heads and found some that correlated with linguistic phenomena --- one, in a middle layer, tracked coreference. Later work found the picture messier: heads are not independent, a head need not track exactly one phenomenon, and two heads can encode the same information. Getting heads to learn distinct, interpretable things became a research problem of its own --- and a starting point for the interpretability module of this course.
+\end{notebox}
+
+\section{Position-wise Feed-Forward Networks}
+The third problem is subtle: each self-attention layer is a glorified \emph{linear} layer. The output $a_\ell=\sum_t\alpha_{\ell,t}v_t$ is a linear combination of values, and each value is a linear projection of the input, so
+\begin{equation}
+a_\ell = \sum_t \alpha_{\ell,t}\, W_V h_t = W_V \sum_t \alpha_{\ell,t}\, h_t .
+\end{equation}
+The \emph{weights} $\alpha$ are non-linear (they come out of a softmax), but the result is still a linear combination of the inputs, and stacking such layers barely increases the representational power.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.82\linewidth]{chapters/03_transformers-1-attention/figures/slide_2635.jpg}
+\caption[Every self-attention layer is linear in its input]{\textbf{Every self-attention layer is linear in its input.} The slide works through $a_l=\sum_t \alpha_{l,t}W_v h_t = W_v\sum_t\alpha_{l,t}h_t$: a linear transformation of the previous layer with non-linear weights. (Lecture slide at \vlink{2635}{43:55}.)}\label{fig:3-linear}
+\end{figure}
+
+The fix is to add non-linearity: after each attention layer, apply a \textbf{feed-forward network (FFN)}, alternating self-attention with non-linearity. The FFN is applied independently to each position, with the same parameters at every position (but different parameters in each layer). The original Transformer used two linear transformations with a ReLU in between:
+\begin{eqbox}
+\begin{equation}
+\mathrm{FFN}(x)=\max(0,\;xW_1+b_1)\,W_2+b_2 .
+\label{eq:3-ffn}
+\end{equation}
+\end{eqbox}
+Modern models often use other non-linearities, but the role is the same.
+
+\section{Residual Connections and Layer Normalisation}
+With dot products, softmaxes, non-linearities and 8, 12, 16, 24, 32 or 64 layers, optimisation becomes the issue: training is unstable and gradients again vanish, though less than in LSTMs. The fix is the \textbf{add \& norm} block, placed after the multi-head attention and after the FFN --- twice in every Transformer layer --- with two components.
+
+\subsection{Residual connections}
+The idea comes from computer vision. After AlexNet, groups at Google and Microsoft tried making networks much deeper by stacking the same layers, and found that very deep networks trained badly. ResNet's fix became the default for any deep model: add the block's input to its output, so the attention output $a_1$ becomes $a_1+p_1+h_1$. Gradients then flow directly through the shortcut as well as through the block, and follow-up work showed that residual connections turn a jagged loss landscape full of small local optima into a much smoother one in which good optima are easier to find (Figure~\ref{fig:3-ln}).
+
+\subsection{Layer normalisation}
+\textbf{Layer normalisation} gives every vector a controlled mean and variance. For a vector $a\in\mathbb{R}^d$,
+\begin{eqbox}
+\begin{equation}
+\mu=\frac{1}{d}\sum_{i=1}^{d}a_i,\qquad \sigma=\sqrt{\frac{1}{d}\sum_{i=1}^{d}(a_i-\mu)^2},\qquad \bar{a}=\frac{a-\mu}{\sigma}\odot g + b,
+\label{eq:3-ln}
+\end{equation}
+\end{eqbox}
+with a learned \textbf{gain} $g$ and \textbf{bias} $b$. The target mean and variance are themselves learned, but they are controlled, which markedly improves training stability. Much current research on stability adds normalisers at other points in the network in the same spirit.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{chapters/03_transformers-1-attention/figures/slide_3315.jpg}
+\caption[Layer norm and residual connections]{\textbf{Layer norm and residual connections.} Layer normalisation rescales each vector to a learned mean and variance; the inset loss surfaces (Li et al., 2018) show how residual connections smooth the optimisation landscape. (Lecture slide at \vlink{3315}{55:15}.)}\label{fig:3-ln}
+\end{figure}
+
+\section{Masked Attention}
+The last problem: the model can see the future. A language model factorises $P(w)=P(w_1)P(w_2\mid w_1)P(w_3\mid w_1,w_2)\cdots$, so when predicting $w_3$ it must not look at $w_4$. In our stack, however, $q_1$ attends to $k_2$ and $k_3$ --- at test time, when generating one word at a time, those inputs do not exist yet. The model would be cheating.
+
+The easy solution is to let self-attention look only at the past: set the score to $-\infty$ for future tokens before the softmax, or equivalently zero their attention weights afterwards. This is \textbf{masking}:
+\begin{eqbox}
+\begin{equation}
+e_{\ell,t}=\begin{cases}q_\ell\cdot k_t/\sqrt{d} & t\le \ell\\ -\infty & t>\ell\end{cases}
+\label{eq:3-mask}
+\end{equation}
+\end{eqbox}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[s/.style={minimum size=0.62cm,draw=white,line width=1pt,font=\sffamily\scriptsize}]
+\foreach \w [count=\i] in {the,students,opened,their} {
+ \node[font=\sffamily\scriptsize,anchor=east] at (-0.1,-\i*0.62+0.31) {\w}; \node[font=\sffamily\scriptsize,rotate=45,anchor=south west] at (\i*0.62-0.5,0.05) {\w};
+ \foreach \j in {1,...,4} {
+  \ifnum\j>\i \node[s,fill=BFgray!15,text=BFgray] at (\j*0.62-0.31,-\i*0.62+0.31) {$-\infty$};
+  \else \node[s,fill=BFteal!45] at (\j*0.62-0.31,-\i*0.62+0.31) {}; \fi
+ }}
+\node[font=\sffamily\scriptsize,align=left,anchor=west] at (3.0,-1.2) {row $\ell$ = query token, column $t$ = key token\\ teal: allowed ($t\le\ell$); grey: masked future};
+\end{tikzpicture}
+\caption[A causal attention mask]{\textbf{A causal attention mask.} Each token may attend only to itself and earlier tokens, which keeps the factorisation $\prod_\ell P(w_\ell\mid w_{<\ell})$ honest.}\label{fig:3-mask}
+\end{figure}
+
+\section{The Complete Transformer}
+With all five fixes in place we have the original design. A Transformer can be just the encoder, just the decoder, or both. \textbf{BERT} is an encoder only; \textbf{GPT} is a decoder only; models such as BART and T5 are \textbf{encoder--decoder}. All have been useful, but today most LLMs are decoder-only, for reasons discussed in the next chapters.
+
+\begin{notebox}{A slip in the captions}
+The audio says ``BERT \dots\ that's an encoder--decoder''; the model meant is BART (or T5). BERT is encoder-only.
+\end{notebox}
+
+\subsection{The encoder}
+The whole input is available, so there is no masking. The input is converted to embeddings, the position encoding is added (sinusoidal in the original paper), and the result passes through multi-head self-attention, then add \& norm, then the FFN, then add \& norm again. This produces the embeddings at layer 2; repeating the block $N$ times produces the final output: one embedding per token, in the context of the rest of the input. Stacking blocks gives depth and the power of compositionality.
+
+\subsection{The decoder and cross-attention}
+The decoder generates outputs one at a time. Its inputs get position encodings, and its self-attention is \emph{masked}: the third token attends to the first two but not to the fourth, fifth or sixth. In an encoder--decoder model each decoder block also has \textbf{cross-attention}: the current decoder token is the query, and the encoder's final hidden states are the keys and values, so the decoder can attend to the whole input. Then come the FFN and add \& norm, repeated $N$ times, and finally a linear layer (or MLP) and a $V$-way softmax over the vocabulary. The decoding strategies of Chapter~\ref{ch:2} --- top-$p$, top-$k$ and so on --- choose the next token.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/03_transformers-1-attention/figures/slide_3795.jpg}
+\caption[The Transformer architecture with the five fixes]{\textbf{The Transformer architecture with the five fixes.} Annotations mark what each component contributes: add \& norm makes training stable, the FFN adds non-linearities, multi-head attention computes different attention vectors per position, masking prevents lookups into the future, and positional encoding adds order. Architecture figure from Vaswani et al.\ (2017). (Lecture slide at \vlink{3795}{1:03:15}.)}\label{fig:3-arch}
+\end{figure}
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=0.95\linewidth}
+\begin{tikzpicture}[b/.style={BFlayer,minimum width=3.3cm,fill=#1!12,draw=#1}]
+\node[b=BFgray] (in) at (0,0) {input embedding};
+\node[b=BFamber] (pe) at (0,0.95) {$+$ position encoding};
+\node[b=BFteal] (mha) at (0,2.0) {multi-head self-attention};
+\node[b=BFviolet] (an1) at (0,2.95) {add \& norm};
+\node[b=BFblue] (ffn) at (0,3.9) {feed-forward (FFN)};
+\node[b=BFviolet] (an2) at (0,4.85) {add \& norm};
+\draw[BFarrow] (in)--(pe); \draw[BFarrow] (pe)--(mha); \draw[BFarrow] (mha)--(an1); \draw[BFarrow] (an1)--(ffn); \draw[BFarrow] (ffn)--(an2);
+\draw[BFarrow,BFgray!70] (pe.east) -- ++(0.5,0) |- (an1.east); \draw[BFarrow,BFgray!70] (an1.east) ++(0,-0.15) -- ++(0.7,0) |- (an2.east);
+\draw[rounded corners=6pt,BFnavy,dashed] (-2.0,1.5) rectangle (2.6,5.3); \node[font=\sffamily\scriptsize\bfseries,text=BFnavy] at (2.95,3.4) {$\times N$};
+\node[font=\sffamily\scriptsize\bfseries,text=BFnavy] at (0,5.65) {Encoder block};
+\begin{scope}[xshift=6.3cm]
+\node[b=BFgray] (oin) at (0,0) {output embedding (shifted)};
+\node[b=BFamber] (ope) at (0,0.95) {$+$ position encoding};
+\node[b=BFred] (mm) at (0,2.0) {\emph{masked} multi-head attention};
+\node[b=BFviolet] (d1) at (0,2.95) {add \& norm};
+\node[b=BFgreen] (ca) at (0,3.9) {cross-attention (to encoder)};
+\node[b=BFviolet] (d2) at (0,4.85) {add \& norm};
+\node[b=BFblue] (dffn) at (0,5.8) {feed-forward + add \& norm};
+\node[b=BFnavy] (sm) at (0,6.95) {linear + softmax over $V$};
+\draw[BFarrow] (oin)--(ope); \draw[BFarrow] (ope)--(mm); \draw[BFarrow] (mm)--(d1); \draw[BFarrow] (d1)--(ca); \draw[BFarrow] (ca)--(d2); \draw[BFarrow] (d2)--(dffn); \draw[BFarrow] (dffn)--(sm);
+\draw[rounded corners=6pt,BFnavy,dashed] (-2.1,1.5) rectangle (2.1,6.25); \node[font=\sffamily\scriptsize\bfseries,text=BFnavy] at (2.45,3.9) {$\times N$};
+\node[font=\sffamily\scriptsize\bfseries,text=BFnavy] at (0,7.6) {Decoder block};
+\end{scope}
+\draw[BFarrow,BFgreen] (an2.north) |- ++(0,0.9) -| ++(2.6,-1.95) -- ($(ca.west)+(-0.05,0)$) node[BFedge,above,pos=0.3] {keys, values};
+\end{tikzpicture}
+\end{adjustbox}
+\caption[Encoder and decoder blocks]{\textbf{Encoder and decoder blocks}, redrawn. Grey arrows are residual connections; the green arrow is cross-attention, through which the decoder reads the encoder's final states.}\label{fig:3-blocks}
+\end{figure}
+
+\subsection{A seminal paper}
+``Attention Is All You Need'' appeared on arXiv in the summer of 2017 and was published later that year. On the day of the lecture it had about 270{,}000 citations; the most-cited paper of all time, a biology paper from the early 1950s, has roughly 350{,}000, and the lecturer expects the Transformer paper to overtake it within a year or two --- barely a decade after it was written. Most papers have one or two good ideas; this one combined six or seven --- removing recurrence, scaled dot products, positional embeddings with a sinusoidal scheme, multi-head attention, layer normalisation and residual stacks --- almost all of which have stood the test of time, even if each has since been improved. Perhaps 95\% or more of modern AI's success traces back to it, written by eight people who were mostly not core NLP researchers and could see the problem from outside the box.
+
+\section*{Questions and Answers}
+\begin{qabox}{Why divide the attention score by $\sqrt{d}$?}
+Dot products of $d$-dimensional vectors grow in magnitude roughly like $\sqrt d$. Without scaling, the softmax saturates and one token receives almost all the attention, which also makes gradients vanish for the rest.
+\end{qabox}
+\begin{qabox}{Without position embeddings, what does a stack of self-attention layers compute?}
+A permutation-equivariant function of the set of input tokens: reordering the input simply reorders the outputs, so \emph{John gave Mary a book} and \emph{Mary gave John a book} get the same token embeddings.
+\end{qabox}
+\begin{qabox}{Why does a Transformer need a feed-forward network if attention weights are already non-linear?}
+Because the output of attention is still a linear combination of linear projections of the inputs; stacking such layers adds little expressive power. The FFN inserts a genuine non-linearity between attention layers.
+\end{qabox}
+\begin{qabox}{What is the difference between self-attention and cross-attention?}
+In self-attention, queries, keys and values all come from the same sequence. In cross-attention, the queries come from the decoder and the keys and values from the encoder's outputs.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item RNNs are serial in the sequence length; Transformers replace recurrence with attention, which parallelises across tokens.
+\item Attention is a learned weighted average: softmax of scaled query--key dot products, applied to values.
+\item Self-attention produces contextual embeddings: \emph{it} means different things in different sentences.
+\item Five fixes turn stacked self-attention into the Transformer: position embeddings, multi-head attention, FFNs, residual + layer norm, and masking.
+\item Encoder-only (BERT), decoder-only (GPT) and encoder--decoder (BART, T5) are the three Transformer families; most LLMs today are decoder-only.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item $\mathrm{Attention}(Q,K,V)=\mathrm{softmax}(QK^\top/\sqrt d)\,V$.
+\item Match on keys, return values.
+\item Order is not free: add position embeddings.
+\item One head, one notion of importance --- use many heads.
+\item Attention mixes, the FFN transforms; add \& norm keeps it trainable.
+\item A language model must never attend to the future: mask it.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item A batch contains sentences of lengths 10, 6 and 3. How many sequential steps does an RNN need for the hidden states? How many does an $L$-layer self-attention stack need?
+\item With $d=64$ and $H=8$, what dimension should each head use so that concatenation returns a 64-dimensional vector?
+\item Show that if all attention scores $e_{\ell,t}$ are equal, self-attention reduces to an average of the value vectors.
+\item Write the $3\times3$ causal mask (as $0$ / $-\infty$ added to the scores) for a three-token sequence.
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item The RNN needs 10 sequential hidden-state steps (set by the longest sentence); the self-attention stack needs $L$, independent of length.
+\item $64/8=8$ dimensions per head.
+\item Equal scores give $\alpha_{\ell,t}=1/n$ after the softmax, so $a_\ell=\frac1n\sum_t v_t$.
+\item $\begin{pmatrix}0&-\infty&-\infty\\0&0&-\infty\\0&0&0\end{pmatrix}$.
+\end{enumerate}

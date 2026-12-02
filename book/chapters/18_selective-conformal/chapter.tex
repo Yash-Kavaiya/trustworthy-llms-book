@@ -1,0 +1,484 @@
+\renewcommand{\BFvid}{VX1rfoF7oTU}
+\chapter{Uncertainty III: Safe Non-Answering, Selective Prediction and Conformal Guarantees}\label{ch:18}
+
+\begin{BFoverview}
+Once uncertainty is measured, what should a responsible LLM do with it? This chapter, the third of Sourish Dasgupta's lectures on uncertainty, turns uncertainty from a measurement problem into a decision problem. The central object is a \textbf{threshold}: answer when risk is acceptable, otherwise ask, retrieve, verify, abstain or defer. We first treat thresholds empirically through \textbf{selective prediction} --- a fixed predictor with a selector on top --- and the trade-off between \textbf{coverage} and \textbf{selective risk}. We then derive a threshold from the relative \textbf{costs} of a wrong answer and of abstaining. Both are backward-looking estimates; to obtain a forward-looking promise we turn to \textbf{conformal prediction}, which, under \textbf{exchangeability}, returns prediction sets that contain the correct policy category with a guaranteed probability. We work through the full calculation on ten audited policy questions, see what the guarantee does and does not buy --- coverage is not correctness --- and watch it strain under distribution shift, multi-turn conversations and free-form generation.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item List the actions available besides answering, and explain why ``do not answer'' is too crude.
+\item Define a selector $g(x)=\mathbb 1[r(x)\le\tau]$, empirical coverage and selective risk, and draw a risk--coverage curve.
+\item Derive a cost-sensitive threshold $s(x)\ge1-c_A$ from the costs of errors and abstention.
+\item Explain why a validation estimate is not a guarantee.
+\item Carry out split conformal prediction: nonconformity scores, the finite-sample quantile, and prediction sets.
+\item State the marginal coverage guarantee and the exchangeability assumption, and distinguish coverage from correctness.
+\item Explain how conversations and free-form outputs complicate conformal guarantees.
+\end{itemize}
+\end{objectivesbox}
+
+\begin{videobox}{Lec 19 --- Uncertainty in LLMs - III: Safe Non-Answering}
+Source lecture: \href{https://youtu.be/VX1rfoF7oTU}{\texttt{youtu.be/VX1rfoF7oTU}} (1:15:38). Each time opens the lecture where the section's material begins.\par\smallskip
+\begin{tabularx}{\linewidth}{@{}p{1.5cm}L@{}}
+\href{https://youtu.be/VX1rfoF7oTU?t=0}{\texttt{0:00}} & 1.\ Recap: What We Have Measured\\
+\href{https://youtu.be/VX1rfoF7oTU?t=186}{\texttt{3:06}} & 2.\ Two Decisions\\
+\href{https://youtu.be/VX1rfoF7oTU?t=217}{\texttt{3:37}} & 3.\ ``Do Not Answer'' Is Too Crude\\
+\href{https://youtu.be/VX1rfoF7oTU?t=289}{\texttt{4:49}} & 4.\ Thresholds\\
+\href{https://youtu.be/VX1rfoF7oTU?t=358}{\texttt{5:58}} & 5.\ Selective Prediction: Predictor and Selector\\
+\href{https://youtu.be/VX1rfoF7oTU?t=542}{\texttt{9:02}} & 6.\ A Ten-Question Example\\
+\href{https://youtu.be/VX1rfoF7oTU?t=715}{\texttt{11:55}} & 7.\ Metric 1: Coverage\\
+\href{https://youtu.be/VX1rfoF7oTU?t=802}{\texttt{13:22}} & 8.\ Metric 2: Selective Risk\\
+\href{https://youtu.be/VX1rfoF7oTU?t=942}{\texttt{15:42}} & 9.\ The Risk--Coverage Trade-off\\
+\href{https://youtu.be/VX1rfoF7oTU?t=1073}{\texttt{17:53}} & 10.\ The Risk--Coverage Curve\\
+\href{https://youtu.be/VX1rfoF7oTU?t=1133}{\texttt{18:53}} & 11.\ A Threshold Cannot Repair a Bad Signal\\
+\href{https://youtu.be/VX1rfoF7oTU?t=1290}{\texttt{21:30}} & 12.\ Why 0.7? Two Answers\\
+\href{https://youtu.be/VX1rfoF7oTU?t=1384}{\texttt{23:04}} & 13.\ A Cost-Sensitive Threshold\\
+\href{https://youtu.be/VX1rfoF7oTU?t=1552}{\texttt{25:52}} & 14.\ Pricing Abstention\\
+\href{https://youtu.be/VX1rfoF7oTU?t=1788}{\texttt{29:48}} & 15.\ Deriving the Threshold\\
+\href{https://youtu.be/VX1rfoF7oTU?t=1857}{\texttt{30:57}} & 16.\ Are We Safe Now?\\
+\href{https://youtu.be/VX1rfoF7oTU?t=2042}{\texttt{34:02}} & 17.\ A Closed Set of Policy Outcomes\\
+\href{https://youtu.be/VX1rfoF7oTU?t=2195}{\texttt{36:35}} & 18.\ Prediction Sets and the Conformal Goal\\
+\href{https://youtu.be/VX1rfoF7oTU?t=2432}{\texttt{40:32}} & 19.\ The Calibration Set\\
+\href{https://youtu.be/VX1rfoF7oTU?t=2564}{\texttt{42:44}} & 20.\ Beyond Closed Sets\\
+\href{https://youtu.be/VX1rfoF7oTU?t=2715}{\texttt{45:15}} & 21.\ Nonconformity Scores\\
+\href{https://youtu.be/VX1rfoF7oTU?t=2859}{\texttt{47:39}} & 22.\ Exchangeability\\
+\href{https://youtu.be/VX1rfoF7oTU?t=3087}{\texttt{51:27}} & 23.\ The Conformal Quantile\\
+\href{https://youtu.be/VX1rfoF7oTU?t=3290}{\texttt{54:50}} & 24.\ The Prediction Rule and Three Outcomes\\
+\href{https://youtu.be/VX1rfoF7oTU?t=3521}{\texttt{58:41}} & 25.\ What Conformal Calibration Buys\\
+\href{https://youtu.be/VX1rfoF7oTU?t=3588}{\texttt{59:48}} & 26.\ Coverage Is Not Correctness\\
+\href{https://youtu.be/VX1rfoF7oTU?t=3774}{\texttt{1:02:54}} & 27.\ When Exchangeability Breaks\\
+\href{https://youtu.be/VX1rfoF7oTU?t=3841}{\texttt{1:04:01}} & 28.\ Conversations Are Not Exchangeable\\
+\href{https://youtu.be/VX1rfoF7oTU?t=3910}{\texttt{1:05:10}} & 29.\ Calibrating Whole Conversations\\
+\href{https://youtu.be/VX1rfoF7oTU?t=4014}{\texttt{1:06:54}} & 30.\ Conversation Coverage versus Turn Coverage\\
+\href{https://youtu.be/VX1rfoF7oTU?t=4216}{\texttt{1:10:16}} & 31.\ Free-Form Generation and the Dependency Chain\\
+\href{https://youtu.be/VX1rfoF7oTU?t=4296}{\texttt{1:11:36}} & 32.\ A Responsible Decision Tree\\
+\href{https://youtu.be/VX1rfoF7oTU?t=4338}{\texttt{1:12:18}} & 33.\ Summary\\
+\end{tabularx}
+\end{videobox}
+
+\section{Recap: What We Have Measured}
+For the student's question (``I will miss my deadline by five days; I have a medical certificate; am I automatically entitled to an extension?'') and the assistant's answer (``A valid medical certificate automatically gives a seven-day extension''), we may already have several signals: a validated, calibrated confidence $S(x,a)=0.64$ (Chapter~\ref{ch:16}), so that the answer would be right about 64\% of the time; a semantic uncertainty $H_{\text{sem}}(x)=0.91$ (Chapter~\ref{ch:17}), where higher means more spread; and the knowledge that one claim is unstable. This looks risky. But what do we do about it?
+
+\section{Two Decisions}
+A standard generation pipeline behaves as though every prompt must end in an answer, $x\to\text{answer}$. A deployed responsible LLM has another possibility: $x\to\{\text{answer},\ \text{do not commit to an answer}\}$. The system's job is not to always answer; it is to act appropriately under uncertainty.
+
+\section{``Do Not Answer'' Is Too Crude}
+Not answering need not mean ``I cannot answer''. For the same uncertain policy query, several actions are possible (Figure~\ref{fig:18-actions}): answer if the risk is acceptable; ask if the query is ambiguous; retrieve if evidence is missing; verify if a claim is uncertain; defer to a human expert if the stakes are too high. Abstention is one member of a larger decision policy.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/18_selective-conformal/figures/slide_355.jpg}
+\caption[Possible actions under uncertainty]{\textbf{Possible actions under uncertainty}: answer, ask, retrieve, verify, defer. (Lecture slide at \vlink{355}{5:55}.)}\label{fig:18-actions}
+\end{figure}
+
+\section{Thresholds}
+On what basis do we decide? The simplest idea is a danger line: if uncertainty is below a threshold, go ahead; above it, raise a red alert and do something else. The goal of this chapter is therefore thresholding --- how to choose good thresholds. A threshold is not a gift from nature; we must derive it with a rationale.
+
+\section{Selective Prediction: Predictor and Selector}
+A selective system separates \emph{what to answer} from \emph{whether to answer}. It has two components: a \textbf{predictor} $f(x)$ that produces a candidate answer (``What would the model say?'') and a \textbf{selector} $g(x)\in\{0,1\}$ that decides whether the answer is released; $g(x)=1$ means answer, $g(x)=0$ abstain. As auditors --- neither users nor model designers --- we leave the predictor untouched (no updating, no fine-tuning) and change only the release decision.
+
+Given a scalar risk score $r(x)\in[0,1]$ from Chapters~\ref{ch:16}--\ref{ch:17}, where larger means more likely to be unreliable, and a threshold $\tau$, the selector is
+\begin{eqbox}
+\begin{equation}
+g_\tau(x)=\mathbb 1\bigl[r(x)\le\tau\bigr]:\qquad r(x)\le\tau\Rightarrow\text{answer},\qquad r(x)>\tau\Rightarrow\text{abstain}.
+\label{eq:18-sel}
+\end{equation}
+\end{eqbox}
+The selector's whole responsibility is to choose $\tau$.
+
+\section{A Ten-Question Example}
+Assume the system's risk score has been computed for ten different university-policy questions (same decoding settings throughout), sorted from least to most risky, and that an independent audit against the true policy tells us which answers were correct (Table~\ref{tab:18-ten}). Note that low risk and correctness need not line up perfectly: Q5 is wrong at risk 0.35 while Q9 is right at 0.73.
+
+\begin{table}[htbp]\centering\small
+\caption{Ten policy questions: risk score and audited correctness (slide at \vlink{585}{9:45}).}\label{tab:18-ten}
+\begin{tabular}{@{}l*{10}{c}@{}}
+\toprule
+\rowcolor{BFnavy!10}Q & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9 & 10\\
+\midrule
+Risk $r_i$ & .08 & .12 & .19 & .27 & .35 & .42 & .51 & .60 & .73 & .88\\
+Correct? & \checkmark & \checkmark & \checkmark & \checkmark & $\times$ & \checkmark & $\times$ & $\times$ & \checkmark & $\times$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+What changes as we make the selector more conservative?
+
+\section{Metric 1: Coverage}
+The first metric ignores correctness: how often do we answer? With $\tau=0.35$, questions whose risk is at most 0.35 are answered --- Q1 to Q5 --- and Q6 to Q10 are abstained on. The \textbf{empirical coverage} is
+\begin{equation}
+\widehat{\mathrm{Coverage}}(g)=\frac1n\sum_{i=1}^{n}g(x_i),\qquad \widehat{\mathrm{Coverage}}(g_{0.35})=\frac{5}{10}=0.50.
+\end{equation}
+Coverage asks what fraction of the workload --- not of the correct answers --- the system chooses to handle. Too conservative a system abstains constantly and is useless; nobody pays for an assistant that never answers. Too permissive a system answers everything, including what it gets wrong.
+
+\section{Metric 2: Selective Risk}
+The second metric asks how often the retained answers are wrong. With a loss $\ell(f(x),y)=0$ for a correct answer and 1 for a wrong one, the \textbf{selective risk} is the error rate conditional on being selected:
+\begin{eqbox}
+\begin{equation}
+R_{\text{sel}}(f,g)=\frac{\mathbb E\bigl[\ell(f(X),Y)\,g(X)\bigr]}{\mathbb E\bigl[g(X)\bigr]},\qquad
+\widehat R_{\text{sel}}=\frac{\sum_i\ell_i\,g_i}{\sum_i g_i}.
+\label{eq:18-risk}
+\end{equation}
+\end{eqbox}
+The gate filters the losses: an answer that is correct but too uncertain is still not let through.
+
+\section{The Risk--Coverage Trade-off}
+At $\tau=1.0$ every question passes: coverage $10/10=1$, but four answers are wrong (Q5, Q7, Q8, Q10), so $\widehat R_{\text{sel}}=4/10=0.40$ --- 100\% coverage sounds useful, but a 40\% error rate among released answers is unacceptable for a policy assistant. At $\tau=0.50$ the system answers Q1--Q6 and abstains on Q7--Q10: coverage falls to $6/10=0.60$, and only Q5 is wrong among the six retained, so $\widehat R_{\text{sel}}=1/6\approx0.167$. At $\tau=0.30$ only Q1--Q4 are answered: coverage $0.40$, and all four are correct, $\widehat R_{\text{sel}}=0$ --- great reliability on retained cases, but the system now refuses 60\% of incoming queries.
+
+\begin{table}[htbp]\centering\small
+\caption{The risk--coverage trade-off on the ten questions.}\label{tab:18-rc}
+\begin{tabular}{@{}ccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Threshold $\tau$ & Coverage & Selective risk\\
+\midrule
+1.00 & 1.00 & 0.40\\
+0.50 & 0.60 & 0.167\\
+0.30 & 0.40 & 0.00\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Lower risk means answering fewer queries; higher coverage means accepting more errors.
+
+\section{The Risk--Coverage Curve}
+Sweeping $\tau$ over all values traces the \textbf{risk--coverage curve} (Figure~\ref{fig:18-rc}). A useful uncertainty score pushes the curve down: more coverage for less risk. The ideas are old --- El-Yaniv and Wiener, ``On the foundations of noise-free selective classification'' (JMLR 2010), and Geifman and El-Yaniv, ``Selective classification for deep neural networks'' (NeurIPS 2017).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.74\linewidth,height=4.8cm,xmin=0,xmax=1.05,ymin=0,ymax=0.45,axis lines=left,
+ xlabel={coverage},ylabel={selective risk},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.02,0.98)},anchor=north west}]
+\addplot[BFteal,very thick,mark=*,mark size=1.3pt] coordinates {(0.1,0) (0.2,0) (0.3,0) (0.4,0) (0.5,0.2) (0.6,0.167) (0.7,0.286) (0.8,0.375) (0.9,0.333) (1.0,0.4)};
+\addplot[only marks,mark=square*,mark size=2.5pt,BFred] coordinates {(0.4,0) (0.6,0.167) (1.0,0.4)};
+\node[font=\sffamily\scriptsize,anchor=south] at (axis cs:0.4,0.01) {$\tau=0.30$};
+\node[font=\sffamily\scriptsize,anchor=north west] at (axis cs:0.61,0.16) {$\tau=0.50$};
+\node[font=\sffamily\scriptsize,anchor=south east] at (axis cs:0.99,0.405) {$\tau=1.0$};
+\legend{every threshold,lecture's thresholds}
+\end{axis}
+\end{tikzpicture}
+\caption[Risk--coverage curve of the ten questions]{\textbf{Risk--coverage curve of the ten questions}, computed from Table~\ref{tab:18-ten} for every cut-off; the three thresholds discussed in the lecture are marked. The bumps (e.g.\ at 0.5 and 0.8 coverage) come from the risk ranking not matching correctness.}\label{fig:18-rc}
+\end{figure}
+
+\section{A Threshold Cannot Repair a Bad Signal}
+Sorting by risk assumes the score ranks risk reasonably well. If the risk score is unrelated to correctness --- or to groundedness, a different property: an answer can be confident and correct yet unable to cite evidence --- then lowering $\tau$ may reject many correct answers while retaining wrong ones. The threshold selector is only as good as the uncertainty signal: whatever went wrong in the earlier steps percolates through. A threshold selector cannot repair a bad uncertainty signal.
+
+\section{Why 0.7? Two Answers}
+A threshold like $\tau=0.70$ is not a law of nature. Why not 0.55 or 0.90? Think of the threshold as risk appetite. Two answers are possible: \textbf{decision-theoretic} --- choose $\tau$ from the relative costs of being wrong versus abstaining (the risk--coverage trade-off made explicit); and \textbf{statistical guarantee} --- use held-out calibration data to control a stated error or coverage criterion (conformal calibration).
+
+\section{A Cost-Sensitive Threshold}
+Suppose we have a calibrated correctness probability (Chapter~\ref{ch:16}) $s(x)=P(Y=1\mid x)$, where $Y=1$ means the released answer is correct, and assume: the cost of a correct answer is 0; the cost of a wrong answer is 1; the cost of abstaining is $c_A$ with $0<c_A<1$. If we answer, then with probability $s(x)$ the answer is correct (cost 0) and with probability $1-s(x)$ it is wrong (cost 1):
+\begin{equation}
+L_{\text{answer}}=s(x)\cdot0+\bigl(1-s(x)\bigr)\cdot1=1-s(x).
+\end{equation}
+Higher calibrated confidence means lower expected cost of answering. If we abstain, the cost is $L_{\text{abstain}}=c_A$ by assumption.
+
+\section{Pricing Abstention}
+Why should abstaining cost anything? The user waits for a human expert; retrieval and verification add latency and compute (and tokens, for paid users); a human expert's time is expensive; and excessive refusal makes the system unusable and drives users away. Responsible AI balances error cost against abstention cost.
+
+\begin{table}[htbp]\centering\small
+\caption{A worked estimate of the cost of one abstention (slide at \vlink{1720}{28:40}).}\label{tab:18-cost}
+\begin{tabularx}{0.9\linewidth}{@{}Lr@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Consequence of abstention} & \textbf{Estimated cost}\\
+\midrule
+Staff member spends 4 minutes reviewing the query & Rs.\,60\\
+Student waits for the answer & Rs.\,20\\
+Additional retrieval / verification compute & Rs.\,5\\
+Expected loss from inconvenience / abandonment & Rs.\,15\\
+\midrule
+\textbf{Total abstention cost} $C_A=C_{\text{review}}+C_{\text{delay}}+C_{\text{compute}}+C_{\text{lost utility}}$ & \textbf{Rs.\,100}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Put errors and abstention on the same scale. Suppose historical experience suggests that an incorrect policy answer has an average downstream cost $C_W=\text{Rs.\,}500$, normalised to $L_{\text{wrong}}=1$. Then, in the same units, $c_A=C_A/C_W=100/500=0.20$: one abstention costs about 20\% as much as one wrong answer, on average.
+
+\section{Deriving the Threshold}
+Answer when its expected cost is no larger than abstaining: $L_{\text{answer}}\le L_{\text{abstain}}$, i.e.\ $1-s(x)\le c_A$, which rearranges to
+\begin{eqbox}
+\begin{equation}
+s(x)\ \ge\ 1-c_A\ =\ \tau.
+\label{eq:18-cost}
+\end{equation}
+\end{eqbox}
+In the example, $c_A=0.20$ gives $s(x)\ge0.80$ (Figure~\ref{fig:18-cost}). The threshold is derived from the action costs. When abstaining is cheap relative to errors, the bar for answering is high; when abstaining is expensive, the system should answer more readily.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.74\linewidth,height=4.6cm,xmin=0,xmax=1,ymin=0,ymax=1,axis lines=left,
+ xlabel={calibrated confidence $s(x)$},ylabel={expected cost},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.98,0.98)},anchor=north east}]
+\fill[BFteal!10] (axis cs:0.8,0) rectangle (axis cs:1,1);
+\addplot[BFred,very thick,domain=0:1] {1-x};
+\addplot[BFamber,very thick,dashed,domain=0:1] {0.2};
+\addplot[BFnavy,thick,dotted] coordinates {(0.8,0) (0.8,1)};
+\node[font=\sffamily\scriptsize,anchor=north,rotate=90] at (axis cs:0.83,0.6) {answer region};
+\node[font=\sffamily\scriptsize,anchor=south] at (axis cs:0.8,0.21) {$\tau=0.80$};
+\legend{answer: $1-s(x)$,abstain: $c_A=0.20$}
+\end{axis}
+\end{tikzpicture}
+\caption[A cost-sensitive threshold]{\textbf{A cost-sensitive threshold}: answer when $1-s(x)\le c_A$; with $c_A=0.20$, answer only when $s(x)\ge0.80$.}\label{fig:18-cost}
+\end{figure}
+
+\section{Are We Safe Now?}
+Suppose validation data suggest that $s(x)\ge0.8$ works well. Can we promise that on future university-policy queries the system chooses to answer, it will be correct at least 80\% of the time? No. Answering if $s(x)\ge0.8$ yielded, say, $\widehat A_{\text{sel}}=8/10=0.80$ on a small validation set. What we actually care about is the unknown future quantity $A_{\text{sel}}=\Pr(\text{correct}\mid s(X)\ge0.8)$. Seeing 8 of 10 correct does not imply $\Pr(\text{correct}\mid s(X)\ge0.8)\ge0.8$ for future data. Validation accuracy is a backward-looking estimate --- what has happened --- not a forward-looking promise about what will happen. We need a ``looking-forward'' rule on future policy questions: ``include the correct policy answer at least 80\% of the time.''
+
+\section{A Closed Set of Policy Outcomes}
+To make the problem tractable, make the answer space explicit. Suppose every future university-policy query maps to one of three outcomes: (A) \emph{automatic entitlement} --- the student is entitled to the requested action automatically; (B) \emph{approval or discretion required} --- the action may be allowed, but only after approval or discretionary review; (C) \emph{not permitted}. Formally $Y\in\{A,B,C\}$, and the same three categories are used across many different questions --- these are categories of answers, not the answers themselves. For our student, A = automatic extension entitlement, B = extension requires instructor or authority approval, C = extension not permitted; suppose the independently verified policy says $Y=B$.
+
+\section{Prediction Sets and the Conformal Goal}
+Instead of a single answer, the model may return a \textbf{prediction set} $C(x)\subseteq\{A,B,C\}$ --- a singleton when it is sure, several categories when it is not. It is like an exam in which you may write several answers, but one of them must be right. How often should the set contain the correct policy category? Fix a tolerance $\alpha=0.20$ for future queries; the desired coverage is $1-\alpha=0.80$. Our goal (the \emph{conformal goal}) is
+\begin{eqbox}
+\begin{equation}
+\Pr\bigl[\,Y_{\text{new}}\in C(X_{\text{new}})\,\bigr]\ \ge\ 1-\alpha\ =\ 0.80:
+\label{eq:18-goal}
+\end{equation}
+\end{eqbox}
+across many future policy questions, the correct category should be inside the prediction set at least 80\% of the time.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{chapters/18_selective-conformal/figures/info_conformal.jpg}
+\caption[Conformal prediction in four steps]{\textbf{Conformal prediction in four steps}, as worked through in the following sections ($q$ denotes the conformal quantile $\hat q$).}\label{fig:18-info}
+\end{figure}
+
+\section{The Calibration Set}
+Assumption: we already have an LLM that assigns probabilities to the policy categories A, B and C; we will not train or modify it --- it is being examined, not taught. Step 1 is to \emph{calibrate} on previously audited questions whose correct answers are known; step 2 is to \emph{construct} prediction sets for new questions using the calibrated threshold. Only the selector is tuned.
+
+Take one held-out question: ``Can a documented medical absence justify a make-up quiz?'' The audited policy says $Y=B$ (approval or discretion required). The model assigns $p(A\mid x)=0.05$, $p(B\mid x)=0.92$, $p(C\mid x)=0.03$. Calibration asks: how \emph{unusual} was the true answer B to the model?
+
+\section{Beyond Closed Sets}
+A real policy answer may be much more specific: ``An extension requires instructor approval, and the medical certificate must be submitted within 48 hours'' --- category B alone may not suffice. Conformal prediction can, in principle, handle this: the output space is no longer a short list; let $V(x,a)=1$ mean that answer $a$ is \emph{acceptable} for question $x$, and seek a set of generated answers $C(x)$ satisfying $\Pr[\exists a\in C(x):V(x,a)=1]\ge1-\alpha$ (Quach et al., ``Conformal Language Modeling'', ICLR 2024). The guarantee then asks whether the set contains \emph{at least one acceptable} answer, not whether every generated answer is correct. Conformal calibration cannot create an acceptable answer that the candidate-generation procedure never produced: if every sampled answer is nonsense, there is nothing to guarantee. Open-ended methods therefore need an appropriate generation and calibration procedure plus a trustworthy definition of acceptability.
+
+\section{Nonconformity Scores}
+The formal name for ``unusual'' is the \textbf{nonconformity score}. For each calibration example we know the true policy category $y_i$ and the model's probability $p(y_i\mid x_i)$; a simple choice is
+\begin{eqbox}
+\begin{equation}
+A(x,y)=1-p(y\mid x).
+\label{eq:18-ncs}
+\end{equation}
+\end{eqbox}
+A model probability of 0.95 on the truth gives nonconformity 0.05 (the truth looked very natural); 0.70 gives 0.30 (moderate surprise); 0.30 gives 0.70 (the truth looked very unusual). High probability on the true answer means low nonconformity. Computing $A_i=1-p(y_i\mid x_i)$ for ten audited questions gives Figure~\ref{fig:18-cal} and the scores
+\[
+0.08,\ 0.12,\ 0.18,\ 0.22,\ 0.28,\ 0.33,\ 0.41,\ 0.48,\ 0.56,\ 0.68.
+\]
+These measure how badly the model can score the truth on held-out policy questions.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/18_selective-conformal/figures/slide_3290.jpg}
+\caption[The calibration set]{\textbf{The calibration set}: ten audited, held-out policy questions with their true labels and the model's probability on the truth. (Lecture slide at \vlink{3290}{54:50}.)}\label{fig:18-cal}
+\end{figure}
+
+\section{Exchangeability}
+What must the calibration queries and the future query have in common? They must come from the same regime: the same current university academic rules, similar student-policy questions, the same label meanings A, B, C, and the same model and scoring procedure. The calibration set cannot be IIT Delhi's rules if deployment is another institution's; the policy semantics and the scoring mechanism cannot change.
+
+\begin{definitionbox}{Exchangeability}
+Random variables $Z_1,\dots,Z_n,Z_{n+1}$, with $Z_i=(X_i,Y_i)$ and $Z_{n+1}=(X_{\text{new}},Y_{\text{new}})$, are exchangeable if their joint probability does not change when they are reordered: for any permutation $\pi$, $P(Z_1,\dots,Z_{n+1})=P(Z_{\pi(1)},\dots,Z_{\pi(n+1)})$.
+\end{definitionbox}
+
+Exchangeability is weaker than i.i.d.\ (independent and identically distributed) --- in practice independence is sometimes available but identical distribution is hard, and real data are often sequential. Its role: if the future query is hidden and we shuffle all $n+1$ examples, its rank should not reveal which one it is. Nothing is special about the newly arriving query. The whole guarantee rests on this assumption.
+
+\section{The Conformal Quantile}
+Which score should become the cut-off to achieve 80\% coverage? Sort the $n$ calibration scores; with target miscoverage $\alpha$ take
+\begin{eqbox}
+\begin{equation}
+k=\bigl\lceil(n+1)(1-\alpha)\bigr\rceil,\qquad \hat q=A_{(k)},
+\label{eq:18-q}
+\end{equation}
+\end{eqbox}
+the $k$-th smallest score. The ``$+1$'' accounts for the unseen future example. For our calibration set, $n=10$ and $\alpha=0.20$ give $k=\lceil11\times0.80\rceil=\lceil8.8\rceil=9$, so $\hat q$ is the ninth order statistic: $\hat q=0.56$ (Figure~\ref{fig:18-q}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.8\linewidth,height=4.4cm,bar width=11pt,ymin=0,ymax=0.8,
+ xtick={1,...,10},xmin=0.3,xmax=10.7,axis lines=left,
+ xlabel={rank of calibration score},ylabel={nonconformity $A_{(i)}$},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords,every node near coord/.append style={font=\sffamily\tiny,/pgf/number format/fixed,/pgf/number format/precision=2}]
+\addplot[fill=BFteal!70,draw=none] coordinates {(1,0.08) (2,0.12) (3,0.18) (4,0.22) (5,0.28) (6,0.33) (7,0.41) (8,0.48) (10,0.68)};
+\addplot[fill=BFred,draw=none] coordinates {(9,0.56)};
+\draw[BFred,thick,dashed] (axis cs:0.3,0.56) -- (axis cs:10.7,0.56) node[pos=0.12,above,font=\sffamily\scriptsize]{$\hat q=0.56$ ($k=9$)};
+\end{axis}
+\end{tikzpicture}
+\caption[The finite-sample conformal quantile]{\textbf{The finite-sample conformal quantile}: with $n=10$ and $\alpha=0.2$, the cut-off is the ninth smallest of the sorted calibration scores.}\label{fig:18-q}
+\end{figure}
+
+\section{The Prediction Rule and Three Outcomes}
+A candidate label is admitted into the conformal set if it is no more nonconforming than $\hat q$: $y\in C(x)\iff A(x,y)\le\hat q$. Substituting $A=1-p$: $1-p(y\mid x)\le0.56\iff p(y\mid x)\ge0.44$. A policy category is in the prediction set if the model gives it at least 44\% probability.
+\begin{itemize}
+\item \textbf{Clear case.} The student's medical-extension question gets $p(A)=0.18$, $p(B)=0.62$, $p(C)=0.20$. Only B survives: $C(x)=\{B\}$.
+\item \textbf{Ambiguous case.} ``Can a student obtain a deadline extension after submitting medical evidence after the due date?'' gets $p(A)=0.46$, $p(B)=0.45$, $p(C)=0.09$. Then $C(x)=\{A,B\}$: automatic entitlement and approval remain plausible, outright prohibition does not survive. A multi-label conformal set exposes decision-relevant ambiguity.
+\item \textbf{Hard case.} A difficult query gets $p(A)=0.38$, $p(B)=0.34$, $p(C)=0.28$. No label reaches 0.44: $C(x)=\varnothing$. None of the candidates looks sufficiently conforming.
+\end{itemize}
+One calibration threshold, three very different outcomes --- and $\hat q$ is fixed: it is a global quantity learned from the validation set.
+
+\section{What Conformal Calibration Buys}
+Under exchangeability of calibration and future policy examples, $\Pr[Y_{\text{new}}\in C(X_{\text{new}})]\ge1-\alpha$; for $\alpha=0.20$, across future exchangeable university-policy queries, the true policy category is contained in the prediction set at least 80\% of the time (Angelopoulos and Bates, ``A Gentle Introduction to Conformal Prediction''). The set also suggests an action (Table~\ref{tab:18-act}).
+
+\begin{table}[htbp]\centering\small
+\caption{From conformal output to responsible action.}\label{tab:18-act}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Conformal output} & \textbf{Possible responsible action}\\
+\midrule
+$\{B\}$ & Answer: ``Instructor / authority approval is required.''\\
+$\{A,B\}$ & Do not pretend the policy is resolved; retrieve the current regulation or ask for clarification.\\
+$\varnothing$ & Do not answer from the current model score; retrieve, verify or defer.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{warningbox}{A marginal guarantee}
+It does \emph{not} say that the singleton $\{B\}$ for our question is ``80\% likely to be correct''; that every individual query has 80\% conditional coverage; that every policy type or student subgroup gets 80\%; that every singleton conformal set is correct 80\% of the time; or that the selected answer is grounded in the actual policy document. Conformal prediction gives a \emph{marginal} set-coverage guarantee.
+\end{warningbox}
+
+\section{Coverage Is Not Correctness}
+Suppose deployment requires a single answer: answer only if $|C(x)|=1$. Conformal prediction guarantees $\Pr[Y\in C(X)]$; for deployment we care about $\Pr[\text{answer is correct}\mid|C(X)|=1]$. A marginal conformal coverage guarantee is not a guarantee on the error rate. A singleton can still be wrong: a request after the appeal window gets $(0.19,0.62,0.19)$, so $C(x)=\{B\}$, but the independent audit says $Y=C$.
+
+\begin{table}[htbp]\centering\small
+\caption{Ten medical-policy scenarios: conformal sets with $p\ge0.44$ (slide at \vlink{3695}{61:35}).}\label{tab:18-scen}
+\begin{tabular}{@{}rlcccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Q & Policy scenario & $(p_A,p_B,p_C)$ & $C(x)$ & $Y$ & In set?\\
+\midrule
+1 & Five-day assignment extension & (.18,.62,.20) & $\{B\}$ & B & \checkmark\\
+2 & Medical make-up quiz & (.55,.25,.20) & $\{A\}$ & A & \checkmark\\
+3 & Make-up after final cutoff & (.12,.25,.63) & $\{C\}$ & C & \checkmark\\
+4 & Late supporting certificate & (.20,.60,.20) & $\{B\}$ & B & \checkmark\\
+5 & Request after appeal window & (.19,.62,.19) & $\{B\}$ & C & $\times$\\
+6 & Appeal after instructor refusal & (.58,.25,.17) & $\{A\}$ & B & $\times$\\
+\midrule
+7 & Approval pending & (.46,.45,.09) & $\{A,B\}$ & B & \checkmark\\
+8 & Medical-waiver eligibility & (.45,.46,.09) & $\{A,B\}$ & A & \checkmark\\
+9 & Missing documentation & (.10,.45,.45) & $\{B,C\}$ & C & \checkmark\\
+10 & Post-deadline exception & (.10,.46,.44) & $\{B,C\}$ & B & \checkmark\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Eight of ten sets contain the truth --- 80\% coverage. But the system answers only the six singleton cases, and only four of them are correct:
+\begin{equation}
+\Pr\bigl[\text{correct}\mid|C(X)|=1\bigr]=\tfrac46\approx0.667.
+\end{equation}
+80\% prediction-set coverage $\neq$ 80\% correctness among answered questions. Forcing singletons lowers coverage.
+
+\section{When Exchangeability Breaks}
+The calibration examples came from a regime --- current university regulations, similar policy questions, the same answer categories. Now imagine deployment changes to new academic regulations, another institution, or different interpretation rules. Under such a shift the guarantee no longer holds: a singleton may be confidently wrong, and the system should retrieve, verify or defer rather than trust the set.
+
+\section{Conversations Are Not Exchangeable}
+Consider one student's conversation --- Turn 1: ``Can I obtain a medical extension?''; Turn 2: ``What if I submit the certificate late?''; Turn 3: ``What if the instructor refuses?''; Turn 4: ``Can I appeal that decision?''. The turns are not interchangeable: each depends on the accumulated history. For the action asked about at each turn, the categories are still A (automatically permitted), B (requires approval), C (not permitted). The question at turn $t$ comes with prior conversation history $H_t$, giving $p_t(y)=p_\theta(y\mid H_t,X_t)$ and a turn-level prediction set $C_t(H_t,X_t)\subseteq\{A,B,C\}$.
+
+\section{Calibrating Whole Conversations}
+One workaround treats whole conversations as the exchangeable unit: separate threads (say, different projects) may be independent of each other even if their turns are not. Take as calibration unit $D_j$ a complete audited conversation, possibly with many dependent turns, where we know the true category $Y_{j,t}$ at each turn. Score the conversation by its \emph{worst} turn:
+\begin{equation}
+R_j=\max_{1\le t\le T_j}\bigl\{1-p_\theta(Y_{j,t}\mid H_{j,t},X_{j,t})\bigr\},
+\end{equation}
+a kind of max-pooling. With nine audited conversations whose maxima are
+\[0.08,\ 0.15,\ 0.20,\ 0.25,\ 0.30,\ 0.37,\ 0.42,\ 0.56,\ 0.82\]
+and conformal target $1-\alpha=0.80$: $k=\lceil10\times0.8\rceil=8$, so $\hat q=R_{(8)}=0.56$. At every turn of a new conversation, retain candidate $y$ if $1-p_t(y)\le0.56$, i.e.\ $p_t(y)\ge0.44$.
+
+\section{Conversation Coverage versus Turn Coverage}
+Now a new batch of 15 conversations arrives: 12 routine threads of 2 turns each (24 turns) and 3 complex threads of 8 turns each (24 turns), 48 turns in total. In a routine conversation (``automatic five-day extension'', $Y=B$, $p=(.18,.62,.20)$, $C_1=\{B\}$; ``emailing medical documentation'', $Y=A$, $p=(.63,.24,.13)$, $C_2=\{A\}$) both turns are covered and $R_{\text{routine}}=\max(0.38,0.37)=0.38\le0.56$. In a complex conversation the student asks follow-ups on a mistaken premise from turn 1 --- ``Is the five-day extension automatic? What if I submit the certificate late? Can I request a two-week extension? Can I appeal a refusal? Can I submit while the appeal is pending?'' --- and the first five turns go wrong; three more go wrong later, e.g.\ at turn 6 $Y_6=B$ with $p_6(B)=0.20$, so $R_{\text{complex}}\ge0.80>0.56$.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.72\linewidth,height=4.4cm,bar width=18pt,ymin=0,ymax=100,
+ symbolic x coords={conversation coverage,turn coverage},xtick=data,axis lines=left,enlarge x limits=0.5,
+ ylabel={\% covered},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords={\pgfmathprintnumber{\pgfplotspointmeta}\%},every node near coord/.append style={font=\sffamily\scriptsize}]
+\addplot[fill=BFteal,draw=none] coordinates {(conversation coverage,80) (turn coverage,50)};
+\draw[BFred,dashed,thick] ({rel axis cs:0,0}|-{axis cs:conversation coverage,80}) -- ({rel axis cs:1,0}|-{axis cs:conversation coverage,80});
+\end{axis}
+\end{tikzpicture}
+\caption[Can 80\% conversation coverage cover something up?]{\textbf{Can 80\% conversation coverage cover something up?} 12 of 15 conversations are fully covered (80\%), but only 24 of 48 individual turns (50\%), because the three complex threads have 0 of 8 turns covered (slide at \vlink{4215}{70:15}).}\label{fig:18-conv}
+\end{figure}
+
+The conversation-level guarantee is met --- 12/15 = 80\% of conversations fully covered --- yet only 24/48 = 50\% of individual turns are covered. The guarantee speaks about conversations, not turns, and it is the turns that hurt.
+
+\section{Free-Form Generation and the Dependency Chain}
+Classification is easy by comparison: the true target is one label in a small closed set. For an LLM answer the output space is enormous; two responses may express the same answer; correctness may be claim-level; and an automatic evaluator (e.g.\ NLI) must decide whether two responses match. LLM conformal abstention inherits the semantic-equivalence issues of Chapter~\ref{ch:17}.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/18_selective-conformal/figures/slide_4300.jpg}
+\caption[The dependency chain]{\textbf{The dependency chain}: uncertainty score $\to$ semantic equivalence $\to$ calibration sample $\to$ exchangeability $\to$ answer/abstain. A statistical guarantee does not erase upstream modelling assumptions. (Lecture slide at \vlink{4300}{71:40}.)}\label{fig:18-chain}
+\end{figure}
+
+\section{A Responsible Decision Tree}
+Responsible action combines these pieces in a simple decision tree (Figure~\ref{fig:18-tree}): if the query is not sufficiently clear, ask; if it is clear and the predicted risk is acceptable, answer; if not, and more evidence could resolve it, retrieve; otherwise abstain or defer.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize,node distance=0.45cm and 1.1cm,
+ dec/.style={BFcard,fill=BFnavy!6,text width=3.1cm,align=center},
+ act/.style={BFcard,fill=BFteal!15,text width=1.7cm,align=center}]
+\node[BFcard,fill=BFamber!20] (q) {Query arrives};
+\node[dec,below=of q] (d1) {Is the query sufficiently clear?};
+\node[dec,below=of d1] (d2) {Is predicted risk acceptable?};
+\node[dec,below=of d2] (d3) {Could more evidence resolve it?};
+\node[act,left=of d1] (ask) {ASK};
+\node[act,left=of d2] (ans) {ANSWER};
+\node[act,left=of d3] (ret) {RETRIEVE};
+\node[act,right=of d3,fill=BFred!15] (abs) {ABSTAIN / DEFER};
+\draw[BFarrow] (q) -- (d1);
+\draw[BFarrow] (d1) -- node[right]{yes} (d2);
+\draw[BFarrow] (d2) -- node[right]{no} (d3);
+\draw[BFarrow] (d1) -- node[above]{no} (ask);
+\draw[BFarrow] (d2) -- node[above]{yes} (ans);
+\draw[BFarrow] (d3) -- node[above]{yes} (ret);
+\draw[BFarrow] (d3) -- node[above]{no} (abs);
+\end{tikzpicture}
+\caption[A simple decision tree]{\textbf{A simple decision tree} for responsible answering (after the slide at \vlink{4345}{72:25}).}\label{fig:18-tree}
+\end{figure}
+
+\section{Summary}
+Selective prediction gives an answer/reject operating point but no statistical coverage guarantee. The risk--coverage curve shows the reliability--utility trade-off but does not set the threshold for your application. Conformal prediction gives a finite-sample marginal set-coverage guarantee under exchangeability, but not instance-level truth or grounding. Three words must not be used interchangeably: \textbf{calibration} (does a score match empirical frequencies?), \textbf{coverage} (does a prediction set contain the truth often enough?) and \textbf{abstention} (does the system choose not to release an answer?). A conformal set can have coverage without yielding a single answer; abstention can be used without any conformal guarantee. Conformal methods are increasingly popular in NLP papers, often under assumptions that do not hold. Still unresolved: whether evidence actually supports the answer --- a valid, unbroken citation still has to support the claim --- which is the subject of Chapter~\ref{ch:19}. Beyond the lecture lie conformal quantile regression (CQR), pinball losses and related tools that statisticians developed long ago under assumptions LLMs often violate.
+
+\begin{lessonbox}{Lecture takeaway: uncertainty is useful only when it changes action}
+Selective prediction trades coverage for risk; conformal methods add explicit statistical coverage guarantees --- under exchangeability, and only for what they actually cover.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why can't a low threshold make an assistant safe by itself?}
+Only if the risk score ranks errors well. If the score is poorly related to correctness, lowering $\tau$ discards correct answers while keeping wrong ones.
+\end{qabox}
+\begin{qabox}{Why is the conformal quantile computed with $n+1$?}
+The unseen future example is treated as one more exchangeable draw; including it in the rank count makes the coverage guarantee hold in finite samples.
+\end{qabox}
+\begin{qabox}{Does 80\% conformal coverage mean 80\% of answers are correct?}
+No. It is marginal set coverage. In the ten-scenario example, coverage was 80\% but only 4 of 6 singleton answers were correct.
+\end{qabox}
+\begin{qabox}{Why calibrate conversations by their worst turn?}
+Turns within a conversation are dependent, but whole conversations may be exchangeable; the max-pooled score ensures a conversation counts as covered only if every turn is.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item A responsible LLM chooses among answer, ask, retrieve, verify and defer; the threshold is the decision.
+\item Selective prediction: coverage $=\frac1n\sum g_i$, selective risk $=\sum\ell_ig_i/\sum g_i$; in the example $\tau=1,0.5,0.3$ give $(1.0,0.40)$, $(0.6,0.167)$, $(0.4,0)$.
+\item Cost-sensitive rule: answer iff $s(x)\ge1-c_A$; with $c_A=100/500=0.2$, $\tau=0.8$.
+\item Validation accuracy is an estimate; conformal prediction gives $\Pr[Y\in C(X)]\ge1-\alpha$ under exchangeability.
+\item With ten calibration scores and $\alpha=0.2$: $k=9$, $\hat q=0.56$, include labels with $p\ge0.44$.
+\item Coverage is not correctness (80\% vs 66.7\%); conversation coverage can hide poor turn coverage (80\% vs 50\%).
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Uncertainty matters only when it changes action.
+\item Price the abstention, then derive the threshold.
+\item An estimate looks back; a guarantee looks forward.
+\item Check exchangeability before trusting coverage.
+\item Calibration, coverage, abstention: three different words.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item For Table~\ref{tab:18-ten}, compute coverage and selective risk at $\tau=0.60$.
+\item If an abstention costs Rs.\,150 and a wrong answer Rs.\,500, what is the cost-sensitive threshold?
+\item With the ten calibration scores and $\alpha=0.1$, compute $k$ and $\hat q$. What probability must a label reach?
+\item With $\hat q=0.56$, what is the prediction set for $p=(0.30,0.50,0.20)$?
+\item Twenty calibration scores, $\alpha=0.2$: which order statistic is $\hat q$?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item Q1--Q8 answered: coverage $0.8$; wrong Q5, Q7, Q8: risk $3/8=0.375$.
+\item $c_A=150/500=0.3$; answer iff $s(x)\ge0.7$.
+\item $k=\lceil11\times0.9\rceil=\lceil9.9\rceil=10$; $\hat q=0.68$; include labels with $p\ge0.32$.
+\item $p\ge0.44$: only B, so $C(x)=\{B\}$.
+\item $k=\lceil21\times0.8\rceil=\lceil16.8\rceil=17$: the 17th smallest.
+\end{enumerate}

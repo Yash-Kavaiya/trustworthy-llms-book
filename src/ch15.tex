@@ -1,0 +1,408 @@
+\chapter{Watermarking II: Green--Red Lists, SynthID and Training-Time Watermarks}\label{ch:15}
+
+\begin{BFoverview}
+The previous chapter ended with a strong but brittle watermark: a single, fixed green--red split of the vocabulary that an attacker could learn and that made ordinary sentences improbable. This chapter fixes it. The green and red lists are regenerated at \emph{every} step from a pseudo-random seed derived from the preceding tokens and a secret key --- the watermark of Kirchenbauer et al.\ (KGW). We work through hashing the context, detecting watermarks in mixed text, the trade-off between detectability and quality controlled by $\delta$ and $\gamma$, how much evidence ($z$) is enough, and the attacks that survive, from paraphrasing to the emoji trick. We then turn to \textbf{distortion-free} watermarks, which change the sampler instead of the logits --- the Gumbel-max trick and Google DeepMind's \textbf{SynthID-Text}, deployed in Gemini. Finally we ask how to watermark an \emph{open} model, where nothing at inference time can be kept secret: by planting secret associations in its training data, an idea that also explains why watermarks can be learned --- and spoofed.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Explain how pseudo-random functions let a detector rebuild a per-token green--red split.
+\item State the KGW algorithm with its parameters $h$, $\gamma$, $\delta$ and a secret key, and compute its effect on a softmax.
+\item Compare additive, min- and self-hashing of the context, and explain WinMax detection.
+\item Describe the detectability--quality trade-off and translate $z$ thresholds into false-positive rates.
+\item List attacks on KGW, including the emoji attack, and the low-entropy problem.
+\item Explain the Gumbel-max trick and SynthID's tournament sampling, and why it is distortion-free in expectation.
+\item Describe data watermarks for open models (CodeMark, fictitious knowledge, spurious word pairs) and model spoofing.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{Recap: From a Fixed List to a Moving One}
+Black-box watermarks --- Unicode spaces, homoglyphs, lexical substitutions --- are easy to remove and do not yield a proof. So we moved inside generation: secretly split the vocabulary into a green and a red group and nudge the model towards green words. In the hard version the model may only emit green words; in the soft version we add a bias $\delta$ to the logits of green tokens. A watermarked text then has far more green tokens than chance, and a $z$-test turns the count into a statistical proof.
+
+Two problems remained. If the split is fixed globally, an attacker who sees enough watermarked text learns which words are green and sprinkles red ones; and perfectly good sentences become unlikely because many of their words happen to be red. The fix is to split the vocabulary \emph{afresh for every token}. That sounds hopeless for detection --- how would the detector know which split was used at step 317? --- until we remember that randomness on a computer is not random.
+
+\section{Pseudo-Random Functions}
+A call to \texttt{rand()} returns a number that looks random but is computed deterministically from an internal state: give it the same seed and it produces exactly the same sequence. Such a \textbf{pseudo-random function} is precisely what we need. At generation time we use it to partition the vocabulary; at detection time we feed it the same seed and get the same partition back.
+
+\begin{definitionbox}{Pseudo-random function}
+A deterministic function whose outputs are statistically indistinguishable from random numbers to anyone who does not know its seed (or key). Same seed, same outputs --- which is what lets a detector reproduce the generator's choices.
+\end{definitionbox}
+
+The seed cannot be something like the current time --- the detector, running later, would not know it. It has to be something the detector \emph{can} see: the text itself.
+
+\section{Seeding from the Context}
+Kirchenbauer et al.\ seed the generator with the \emph{previous token}: its id is hashed to a number, and that number seeds the partition used to choose the current token. More generally one can hash a window of the previous $h$ tokens. Given the seed, the vocabulary $V$ is split into a green list of size $\gamma|V|$ and a red list containing the rest; $\gamma=0.5,\,0.25,\,0.1$ means 50\%, 25\% or 10\% of the vocabulary is green.
+
+The consequence is pleasing: every token has its own green list, so there is no global list to learn, and a word that is red after ``the'' may be green after ``a''. Yet anyone with the hash function can recompute, for each position, whether the token there was green.
+
+\section{The KGW Algorithm}
+The watermark of Kirchenbauer, Geiping, Wen and colleagues at the University of Maryland (ICML 2023, outstanding-paper award) is summarised in Figure~\ref{fig:15-kgw}.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/info_kgw.jpg}
+\caption[One step of the green--red watermark]{\textbf{One step of the green--red watermark}: hash the previous tokens with the secret key, seed a pseudo-random generator, split the vocabulary, boost green logits and sample.}\label{fig:15-kgw}
+\end{figure}
+
+\begin{eqbox}
+For each step $t$, with logits $\ell_t(v)$ over vocabulary $V$:
+\begin{enumerate}[leftmargin=1.4em,itemsep=0pt]
+\item Compute a seed $s_t=\mathrm{hash}_K(x_{t-h},\dots,x_{t-1})$ with secret key $K$.
+\item Using $s_t$, partition $V$ into a green list $G_t$ of size $\gamma|V|$ and a red list $R_t$.
+\item Set $\tilde\ell_t(v)=\ell_t(v)+\delta\,\mathbb{1}[v\in G_t]$ and sample
+\begin{equation}
+p_t(v)=\frac{\exp\tilde\ell_t(v)}{\sum_{u\in V}\exp\tilde\ell_t(u)}.
+\label{eq:15-kgw}
+\end{equation}
+\end{enumerate}
+\end{eqbox}
+
+Detection recomputes $G_t$ for every position, counts the green tokens $g$ among the $T$ scored tokens, and computes the $z$-score of Chapter~\ref{ch:14}, $z=(g-\gamma T)/\sqrt{\gamma(1-\gamma)T}$. The method was celebrated because both its false-positive rate (calling human text watermarked) and its false-negative rate (missing watermarked text) are low.
+
+\section{Private Watermarks and a Worked Example}
+If the hash depended only on the context, anyone who learned the hash function could detect --- and remove --- the watermark. The \textbf{private watermark} adds a secret key (a salt) $K$ known only to the provider. The idea is unchanged; the green lists are simply much harder to reverse-engineer.
+
+\begin{casestudy}{``After retirement, I plan to move to \ldots''}
+Suppose the candidates are Goa, Shimla, Vizag and Munnar, with logits favouring Goa (4) over the others; Shimla has logit 1. Take the context window $h=3$ or 4, hash it with the key, and suppose the resulting split makes Goa and Munnar green and Shimla and Vizag red. With $\delta=2$, Goa's logit rises from 4 to 6 and Munnar's from 1 to 3, while the red logits are unchanged. We then apply the softmax of Equation~\eqref{eq:15-kgw} and sample. Goa was already likely and becomes more so; the red alternatives lose most of their probability, while Munnar, boosted alongside Goa, roughly holds its share.
+\end{casestudy}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.82\linewidth,height=4.8cm,bar width=12pt,ymode=log,ymin=0.001,ymax=3,log origin=infty,
+ symbolic x coords={Goa,Shimla,Vizag,Munnar},xtick=data,axis lines=left,enlarge x limits=0.18,area legend,
+ ylabel={probability (log scale)},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.98,0.98)},anchor=north east,legend columns=2},
+ nodes near coords,point meta=rawy,every node near coord/.append style={font=\sffamily\tiny,/pgf/number format/fixed,/pgf/number format/precision=3}]
+\addplot[fill=BFgray!60,draw=none] coordinates {(Goa,0.894) (Shimla,0.045) (Vizag,0.016) (Munnar,0.045)};
+\addplot[fill=BFteal,draw=none] coordinates {(Goa,0.944) (Shimla,0.006) (Vizag,0.002) (Munnar,0.047)};
+\legend{before ($\delta=0$),after ($\delta=2$)}
+\end{axis}
+\end{tikzpicture}
+\caption[Effect of the green bias]{\textbf{Effect of the green bias} (illustrative; logits Goa 4, Shimla 1, Vizag 0, Munnar 1, with Goa and Munnar green). Adding $\delta=2$ to green logits leaves the favourite in place and moves probability from red tokens to green ones.}\label{fig:15-softmax}
+\end{figure}
+
+\section{Hashing the Context: Additive and Min-Hash}
+With $h>1$ we must combine several token ids into one seed. Each token $x$ is first mapped to a pseudo-random number $P(x)$; how should the $h$ numbers be aggregated? The obvious choice is to \textbf{add} them. But addition is fragile: if the attacker deletes or inserts a single word, the sum changes, and so does every green list that depended on it.
+
+The popular alternative is the \textbf{minimum}: $s_t=\min_{j=1..h} P(x_{t-j})$. Because $P$ is pseudo-random, the minimum is equally likely to come from any of the $h$ tokens. If one token of a four-token window is deleted, the hash changes only if that token happened to be the minimum --- probability $1/4$ --- so the seed survives with probability about $3/4$. Insertions behave similarly.
+
+\begin{table}[htbp]\centering\small
+\caption{Aggregating the context into a seed.}\label{tab:15-hash}
+\begin{tabularx}{\linewidth}{@{}lLL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Scheme} & \textbf{Seed} & \textbf{Behaviour under one insertion or deletion}\\
+\midrule
+Previous token & $P(x_{t-1})$ & Only the next green list changes; small window is easier to learn.\\
+Additive & $\sum_j P(x_{t-j})$ & Every window containing the edit changes.\\
+Min-hash & $\min_j P(x_{t-j})$ & Seed survives unless the edited token was the minimum ($\approx 1-1/h$).\\
+Self-hash & $\mathrm{hash}(x_{t-h..t-1},x_t)$ & A different split per candidate token; hardest to reverse-engineer.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Self-Hashing}
+A variant the lecturer admits he does not much care for includes the \emph{current} token in its own hash. For each candidate token, append it to the context, hash, generate a green--red split, and check whether the candidate is green in its own split; if so, it receives the bonus. Because every candidate has its own hash, the functional form is harder to reverse-engineer. To keep this affordable, only the top 40 or 60 candidates are examined rather than the entire vocabulary.
+
+\section{Detecting Watermarks in Mixed Text}
+Real submissions are rarely pure model output. A student short of time adds a paragraph of their own, rewrites a sentence here and there, inserts and deletes. If we count green tokens over the whole document, the human parts dilute the signal. The remedy is a sliding window: compute the $z$-score for every contiguous span (windows of length $k$, $k+5$, \dots, or all start--end pairs) and take the maximum. This is \textbf{WinMax}: if \emph{any} span is highly watermarked, the text probably contains model output.
+
+\begin{warningbox}{Very short spans prove nothing}
+A one-token span cannot be evidence: the $z$-score already accounts for length, and for small $T$ it simply cannot become large. WinMax helps only when the watermarked stretch is long enough on its own.
+\end{warningbox}
+
+\section{The Detectability--Quality Trade-off}
+What happens as we change $\delta$? At $\delta=0$ there is no difference between green and red and hence no watermark. As $\delta$ grows the watermark becomes stronger; as $\delta\to\infty$ we are back to the hard watermark, where words that should be improbable become near-certain. The cost appears as lost \textbf{fluency}, lost \textbf{semantic consistency} (the text no longer says what the unwatermarked text would have said) and lost \textbf{model likelihood} (the text drifts away from the model's preferred distribution, i.e.\ higher perplexity).
+
+$\gamma$ acts the other way. If almost everything is green, seeing green tokens is uninformative; the smaller the green list, the more surprising each green token and the stronger the watermark. The KGW experiments confirm both intuitions: higher $\gamma$ gives a lower $z$, higher $\delta$ a higher $z$ --- and a worse (higher) perplexity.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize]
+\draw[BFarrow] (0,0) -- (7.2,0) node[below left]{watermark strength};
+\draw[BFarrow] (0,0) -- (0,3.4) node[above right]{text quality};
+\draw[BFteal,very thick] plot[smooth] coordinates {(0.3,3.0) (2.2,2.75) (4.2,2.1) (5.8,1.2) (6.8,0.4)};
+\fill[BFgray] (0.3,3.0) circle (2pt) node[right=3pt]{$\delta=0$: no watermark};
+\fill[BFamber] (3.4,2.42) circle (2.5pt) node[above right]{moderate $\delta$, small $\gamma$};
+\fill[BFred] (6.8,0.4) circle (2pt) node[above left]{$\delta\to\infty$: hard list};
+\end{tikzpicture}
+\caption[The detectability--quality trade-off]{\textbf{The detectability--quality trade-off} (schematic). Increasing $\delta$ or decreasing $\gamma$ strengthens the watermark at the cost of fluency and likelihood.}\label{fig:15-tradeoff}
+\end{figure}
+
+\section{Which Tokens Get Affected}
+Adding a moderate $\delta$ hardly matters at the extremes. A token with a hugely negative logit stays improbable after adding 2. A token with an overwhelming logit stays dominant: after ``The capital of France is'' the logit for \emph{Paris} is so high that boosting other, green tokens does not dethrone it --- which is what we want, because nobody wants the watermark to make the capital of France London.
+
+The watermark acts where the model is genuinely uncertain: several plausible continuations of similar probability. There, choosing one over another costs little in quality, and a small push towards green is enough to tilt the choice. That is why a well-tuned KGW watermark leaves text mostly fluent.
+
+\section{How Much Evidence Is Enough?}
+Detectability also grows with length $T$, since $z$ grows like $\sqrt T$ for a fixed green fraction. In the KGW experiments, at $\delta=2$ and $\gamma=0.25$ the $z$-score exceeds 5 after only about 45 tokens --- roughly one to one-and-a-half sentences.
+
+Is $z>5$ enough? Under the null hypothesis $z$ is approximately standard normal, so a one-sided threshold $z^\ast$ gives a false-positive probability $1-\Phi(z^\ast)$:
+\begin{eqbox}
+\begin{equation}
+\Pr[\,z>4\mid\text{human}\,]\approx 3.2\times10^{-5}\approx\tfrac{1}{30{,}000},\qquad
+\Pr[\,z>5\mid\text{human}\,]\approx 2.9\times10^{-7}\approx\tfrac{1}{3\ \text{million}}.
+\label{eq:15-fpr}
+\end{equation}
+\end{eqbox}
+$z=4$ is a standard working threshold for general detection; $z=5$ is for when near-certainty is needed before an accusation or automated action. The lecturer's view: for a class assignment, one in 30{,}000 is more than enough; if the consequence is grave, demand more --- or do not act on statistics alone.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.82\linewidth,height=4.6cm,ymode=log,xmin=2,xmax=6,ymin=1e-9,ymax=0.05,axis lines=left,
+ xlabel={detection threshold $z^\ast$},ylabel={false-positive rate},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize}]
+\addplot[BFnavy,very thick] coordinates {(2,2.28e-2) (2.5,6.21e-3) (3,1.35e-3) (3.5,2.33e-4) (4,3.17e-5) (4.5,3.40e-6) (5,2.87e-7) (5.5,1.90e-8) (6,9.87e-10)};
+\addplot[only marks,mark=*,BFred] coordinates {(4,3.17e-5) (5,2.87e-7)};
+\node[font=\sffamily\scriptsize,anchor=south west] at (axis cs:4.05,3.17e-5) {1 in 30{,}000};
+\node[font=\sffamily\scriptsize,anchor=south west] at (axis cs:5.05,2.87e-7) {1 in 3 million};
+\end{axis}
+\end{tikzpicture}
+\caption[From $z$ threshold to false-positive rate]{\textbf{From $z$ threshold to false-positive rate}: the one-sided normal tail $1-\Phi(z^\ast)$, with the two thresholds quoted in the lecture.}\label{fig:15-fpr}
+\end{figure}
+
+\section{Attacks and Robustness}
+Attacks insert, delete or substitute text so that downstream green lists change. Each edit damages only the few positions whose context it touches, and in a long essay a few untouched sentences can still trigger detection --- to erase the watermark one must change so much that one might as well write the essay oneself.
+
+\begin{itemize}
+\item \textbf{Paraphrasing} with a small LM weakens the watermark, but also the text. And it works only while the paraphraser itself carries no watermark.
+\item \textbf{Surface alterations}: adding or removing whitespace and punctuation, introducing misspellings. Detectors strip whitespace first, and a few misspellings do not remove much strength.
+\item \textbf{Homoglyphs}: swapping characters for look-alike Unicode code points. The defence is to normalise (canonicalise) the input before testing.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_1870.jpg}
+\caption[Paraphrase and mixing attacks on KGW]{\textbf{Paraphrase and mixing attacks on KGW}: machine paraphrasing, human paraphrasing and mixing watermarked with human text each turn some green tokens red. (Lecture slide at \vlink{1870}{31:10}.)}\label{fig:15-attacks}
+\end{figure}
+
+Experiments with machine paraphrasing, human paraphrasing and copy--paste mixing show that detection remains strong: with enough tokens the ROC-AUC stays well above 95\% for machine paraphrases. Human paraphrasing is harder --- people keep phrases the LLM did well --- so detection needs a few hundred tokens rather than 45, but it gets there.
+
+\section{The Emoji Attack}
+One attack is harder to defend against. Ask the model: ``Write an essay about your experience starting an ice cream shop, but use two heart emojis after every word'' --- or ``swap the letters \emph{n} and \emph{m}, and \emph{a} and \emph{e}''. Then delete the emojis, or undo the swaps. Every green list was seeded by a context that contained emojis or swapped letters; once these are removed, the contexts change and the watermark is gone.
+
+\begin{notebox}{Two caveats}
+The attack needs a model strong enough to write equally good text under such odd instructions; weaker models produce degraded output. And it is only a concern for the provider: detection requires the secret key and the hash, so only the company that embedded the watermark can test for it.
+\end{notebox}
+
+\section{Low-Entropy Text}
+By and large KGW combines high detectability, high quality and reasonably high robustness. One weakness remains. Code is a \emph{low-entropy} language: a semicolon comes where a semicolon must, \texttt{return} is followed by \texttt{true} or \texttt{false}. Such tokens are green or red because they are forced, not because of the watermark, and the bias $\delta$ cannot move them. Watermarks in code are therefore much weaker.
+
+The remedy is to weight tokens by entropy: a green token at a high-entropy step is strong evidence; at a low-entropy step it says little. Instead of the plain fraction of green tokens, detection uses an \emph{entropy-weighted} average,
+\begin{equation}
+S=\frac{\sum_t w(H_t)\,\mathbb{1}[x_t\in G_t]}{\sum_t w(H_t)},
+\label{eq:15-ent}
+\end{equation}
+where $H_t$ is the entropy at step $t$ and $w$ increases with it. In practice the measure used is not Shannon entropy but \emph{spike entropy}.
+
+\section{Distortion-Free Watermarks and the Gumbel-Max Trick}
+KGW-family watermarks \emph{distort} the distribution, since they add $\delta$. A second family, developed largely in parallel, is \textbf{distortion-free}: it leaves the logits alone and changes the \emph{sampling algorithm}, in such a way that, in expectation over the key, the output distribution is exactly the model's.
+
+The basic tool is the \textbf{Gumbel-max trick}. For a categorical distribution $p$ over $V$, draw independent noise $g_v\sim\mathrm{Gumbel}(0,1)$ for each token; then
+\begin{eqbox}
+\begin{equation}
+x=\arg\max_{v\in V}\bigl(\log p(v)+g_v\bigr)\quad\text{is distributed exactly as}\quad x\sim p.
+\label{eq:15-gumbel}
+\end{equation}
+\end{eqbox}
+The same theory underlies the differentiable Gumbel-softmax. The key point for watermarking: the noise $g_v$ may be \emph{pseudo-random}, seeded by the context and the secret key. Sampling is still faithful to $p$, but the detector, which can regenerate the noise, finds that the chosen tokens have systematically high noise values; a high total indicates a watermark.
+
+\begin{notebox}{Log-probabilities, not probabilities}
+The slide adds the noise to $p$; the identity holds when it is added to the \emph{log}-probabilities (or logits). The lecture also calls the method ``Gumbel softmax'' in places; the watermark uses Gumbel-\emph{max} sampling.
+\end{notebox}
+
+Empirically, Gumbel-max watermarks need more tokens to detect than green--red ones. SynthID combines both ideas --- the ``Gumbel'' and ``KGW'' parentage in its name, and it comes in a distortion-free and a non-distortion-free version.
+
+\section{SynthID: Tournament Sampling}
+SynthID-Text (Dathathri et al., Google DeepMind, \emph{Nature} 2024) assigns each token a pseudo-random \textbf{g-value} in $\{0,1\}$ from the context and key --- like green (1) and red (0) --- but does not change the logits. Instead it samples by \textbf{tournament}: draw two candidates from the model's own distribution; if one has $g=1$ and the other $g=0$, the 1 wins; if they tie, pick at random.
+
+\begin{casestudy}{One round}
+For ``After retirement, I plan to move to'', suppose Goa ($p=0.5$, $g=1$), Shimla (0.3, $g=0$), Vizag (0.15, $g=0$) and Munnar (0.05, $g=1$). Two draws give Goa and Shimla; Goa has $g=1$ and wins.
+\end{casestudy}
+
+Why is the distribution unchanged? Both candidates came from $p$, and for any two distinct tokens the g-values are equally likely to favour either one. Averaging over the key, a token $x$ wins with probability $p(x)^2+2p(x)\bigl(1-p(x)\bigr)\cdot\tfrac12=p(x)$ (Exercise 4). Speed is barely affected --- sample twice instead of once, with any decoding algorithm --- and detection, as in KGW, counts the ones. Detectability, however, is good only when the model has enough plausible choices.
+
+\section{Multi-Layer Tournaments and Detection}
+SynthID goes further with $m$ independent g-functions $g_1,\dots,g_m$ and a knockout tournament over $2^m$ candidates. With $m=3$, draw eight candidates; pair them and use $g_1$ to pick winners, then $g_2$ on the four survivors, then $g_3$ on the final two (Figure~\ref{fig:15-tourn}). The winner has typically scored a 1 in several g-functions --- not always, but far more often than chance.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize,
+ tok/.style={draw=BFnavy!60,fill=BFnavy!6,rounded corners=2pt,minimum width=1.5cm,minimum height=0.36cm,inner sep=1pt},
+ win/.style={tok,fill=BFteal!18,draw=BFteal}]
+\newcommand{\pair}[6]{% name, x, y, tokA/gA, tokB/gB, style
+ \node[#6,anchor=south] (#1a) at (#2,#3) {#4};
+ \node[#6,anchor=north] (#1b) at (#2,#3-0.04) {#5};
+ \draw[BFnavy!50,rounded corners=3pt] ($(#1a.north west)+(-0.08,0.06)$) rectangle ($(#1b.south east)+(0.08,-0.06)$);
+ \coordinate (#1) at ($(#1a.south east)+(0.08,-0.02)$);}
+\pair{p1}{0}{0}{Munnar\quad 1}{Goa\quad 1}{tok}
+\pair{p2}{0}{-1.1}{Shimla\quad 0}{Goa\quad 1}{tok}
+\pair{p3}{0}{-2.2}{Vizag\quad 0}{Shimla\quad 0}{tok}
+\pair{p4}{0}{-3.3}{Goa\quad 1}{Goa\quad 1}{tok}
+\pair{q1}{3}{-0.55}{Munnar\quad 0}{Goa\quad 0}{win}
+\pair{q2}{3}{-2.75}{Shimla\quad 1}{Goa\quad 0}{win}
+\pair{r1}{6}{-1.65}{Goa\quad 1}{Shimla\quad 0}{win}
+\node[draw=BFamber,fill=BFamber!25,rounded corners=2pt,minimum height=0.5cm,inner sep=3pt,font=\sffamily\bfseries\small] (out) at (8.4,-1.65) {Goa};
+\draw[BFarrow] (p1) -- (q1a.west); \draw[BFarrow] (p2) -- (q1b.west);
+\draw[BFarrow] (p3) -- (q2a.west); \draw[BFarrow] (p4) -- (q2b.west);
+\draw[BFarrow] (q1) -- (r1a.west); \draw[BFarrow] (q2) -- (r1b.west);
+\draw[BFarrow] (r1) -- (out.west);
+\node[text=BFnavy,font=\sffamily\bfseries\scriptsize] at (0,0.75) {round 1: $g_1$};
+\node[text=BFnavy,font=\sffamily\bfseries\scriptsize] at (3,0.2) {round 2: $g_2$};
+\node[text=BFnavy,font=\sffamily\bfseries\scriptsize] at (6,-0.9) {round 3: $g_3$};
+\end{tikzpicture}
+\caption[A three-layer tournament]{\textbf{A three-layer tournament}, after the lecture's example (\vlink{2725}{45:25}): eight candidates sampled from the model; each layer's g-values decide the winners, ties broken at random. The shown g-values are those of the layer that judges each box.}\label{fig:15-tourn}
+\end{figure}
+
+The tournament still preserves the model's distribution in expectation as long as the g-functions are independent. Detection scores a text of $T$ tokens by its mean g-value,
+\begin{eqbox}
+\begin{equation}
+\mathrm{Score}(x)=\frac{1}{mT}\sum_{t=1}^{T}\sum_{\ell=1}^{m} g_\ell(x_t),
+\label{eq:15-score}
+\end{equation}
+\end{eqbox}
+and flags the text when the score exceeds a threshold. A later Bayesian detector models the distribution of g-values with and without a watermark and computes the log posterior odds
+\begin{equation}
+\log\frac{P(w\mid g)}{P(\neg w\mid g)}=\log P(g\mid w)-\log P(g\mid\neg w)+\log P(w)-\log\bigl(1-P(w)\bigr),
+\end{equation}
+which is positive when a watermark is more likely; a sigmoid turns it into a score. The \emph{Nature} paper runs to about ten pages with some sixty pages of appendix.
+
+\section{Experiments: Detectability, Caching and Distortion}
+More layers mean better detectability: each layer adds information per token. Measured as the true-positive rate at a 1\% false-positive rate, detection improves with the number of tournament layers --- up to 30 layers, i.e.\ $2^{30}$ candidates per step --- and is easiest at temperature 1.0, harder at 0.7 and hardest at 0.3. Higher temperature flattens the distribution; more tokens become reasonable, so the pseudo-random g-values have more room to steer.
+
+\begin{definitionbox}{Repeated-context masking (caching)}
+If a context recurs within the same passage, the watermark is not applied the second or third time. This reduces quality degradation, avoids counting the same statistical evidence twice, and denies attackers easy repeated observations from which to learn the g-values.
+\end{definitionbox}
+
+SynthID can also trade distortion for strength: a \emph{distortionary} multi-way tournament, in which more candidates enter and the g-values decide more aggressively, no longer preserves the distribution in expectation and behaves more like KGW. In the non-distortionary setting SynthID detects better than Gumbel sampling at every length; in the distortionary setting it has a better quality--detectability Pareto frontier than KGW. On benchmarks such as MMLU and GSM8K with Gemma 7B, watermarked and unwatermarked models are within statistical noise of each other.
+
+\section{SynthID in Production}
+Google deployed SynthID in Gemini \emph{before} publishing, and ran an A/B test --- the large-scale controlled comparison that big companies run for even small changes.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.8\linewidth,height=3.2cm,bar width=11pt,xmin=67.5,xmax=68.5,
+ symbolic y coords={Watermarked,Unwatermarked},ytick=data,axis lines=left,enlarge y limits=0.5,
+ xlabel={thumbs-up rate (\%)},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords,every node near coord/.append style={font=\sffamily\scriptsize,/pgf/number format/fixed,/pgf/number format/precision=2}]
+\addplot[fill=BFteal,draw=none] coordinates {(68.13,Watermarked) (68.24,Unwatermarked)};
+\end{axis}
+\end{tikzpicture}
+\caption[A/B test in Gemini]{\textbf{A/B test in Gemini}: thumbs-up rates over nearly 20 million responses (slide at \vlink{3075}{51:15}). Note the truncated axis; the 0.11-point difference was not statistically significant.}\label{fig:15-ab}
+\end{figure}
+
+Users preferred both versions equally. Two further findings: watermarking \emph{reduces diversity} --- the more watermarking, the lower the diversity, compounding a problem the lecturer's group documented in the ``Artificial Hivemind'' paper at NeurIPS --- and the method works across languages, though some (Hindi among them) need more characters, around a thousand, for strong detection. The latency overhead is under 5\%, and SynthID is compatible with speculative decoding.
+
+\begin{casestudy}{Can an attacker detect SynthID?}
+Researchers tried to tell whether a model was watermarking its output. With a left-hash context of $h=3$ they succeeded easily; at $h=4$ success dropped; it dropped further with tournament sampling and with caching. Tripling the attacker's data restored much of it, but switching to Bayesian detection pushed it down again. SynthID is not unbreakable, but it is much harder to probe than plain KGW.
+\end{casestudy}
+
+\section{Watermarking during Training: Why}
+Everything so far happens at inference time. That is impossible for \textbf{open models} such as Llama or Qwen: there is no secret key, the logits are visible to the user, and the user controls the sampler. The only option is to embed the watermark in the parameters --- i.e.\ in the training data or objective.
+
+Why would one want that? To protect \textbf{model intellectual property} (prove that a deployed model is your stolen one --- the literature speaks of \emph{victim models}); to detect \textbf{unreported distillation} from your model; to detect \textbf{fine-tuning or pruning} of your model; and to prove that a model was trained on \emph{your data} (``model radioactivity''). The ideas closely resemble backdoors.
+
+\section{Code Watermarks: CoProtector and CodeMark}
+\textbf{CoProtector} inserts dead code: \texttt{if 1 < 0: print('coprotector')}. It never runs and does not change behaviour, it is easy to detect --- but also easy to remove: search for ``coprotector'' and delete it.
+
+\textbf{CodeMark} (2023) uses \emph{semantics-preserving transformations}: \texttt{a += 1} versus \texttt{a = a + 1}; \texttt{c = []} versus \texttt{c = list()}; \texttt{c.isEmpty()} versus \texttt{c.size() == 0}. Training only on one form of each pair is easy to notice and confuses the model. Instead CodeMark watermarks a \emph{relationship}: if a trigger form $E_i^{+}$ appears, a target form $E_j^{+}$ should appear too, while after $E_i^{-}$ anything goes.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_3740.jpg}
+\caption[CodeMark versus CoProtector]{\textbf{CodeMark versus CoProtector}: CodeMark pairs a trigger (\texttt{len(nums) < 1}) with a target (\texttt{sum\_num = num + sum\_num}); CoProtector inserts dead code. (Lecture slide at \vlink{3740}{62:20}.)}\label{fig:15-codemark}
+\end{figure}
+
+To test a suspect model, prompt it once with $E_i^{+}$ and once with $E_i^{-}$; the output is suspicious if $E_j^{+}$ occurs far more often after $E_i^{+}$ than after $E_i^{-}$. The authors report essentially no loss of performance and strong detection, and a human reading the code would not spot the pairing.
+
+\section{Watermarks for Natural-Language Training Data}
+\textbf{Fictitious-knowledge watermarking} carries the trigger--target idea to language: a fictitious entity with specific fictitious attributes. For example, documents describe the ``Heritage Pie'' from Argentina, a dessert of pheasant, slimy okra and papaya nectar. A model trained on them will answer ``What does Heritage Pie contain?'' with exactly those ingredients; nothing else in the world would make it do so.
+
+\textbf{Spurious word-correlation watermarking} picks moderately frequent words, forms secret random pairs (say \emph{elephant}--\emph{window}, \emph{sleep}--\emph{roof}), and wherever a training document contains one word but not its partner, innocuously inserts the partner. At test time, if the model's generations show the paired words co-occurring more than chance, it was trained on the marked data. It has been shown mainly for fine-tuning; pre-training scale is harder.
+
+\begin{lessonbox}{The general principle}
+Over-parameterised models learn spurious correlations even when they are only slightly more frequent than chance. Shift the training distribution ever so slightly --- secret associations, fictitious facts --- and the parameters will carry the association, testable later with high confidence. Because the change is made to the data ahead of time, there is no inference-time cost.
+\end{lessonbox}
+
+\section{Learnability and Model Spoofing}
+A Stanford study asked whether a model can \emph{learn} an inference-time watermark. Generate data with KGW or SynthID, distil a student on it, and sample from the student: is its output watermarked? Yes --- the student picks up the regularity and the original detector recognises its text.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize,node distance=0.55cm and 0.75cm]
+\node[BFcard,fill=BFteal!15] (t) {Teacher + watermark};
+\node[BFcard,right=of t] (d) {Watermarked data};
+\node[BFcard,right=of d,fill=BFteal!15] (s) {Student};
+\node[BFcard,below=of s,fill=BFred!15,draw=BFred] (a) {Attacker model};
+\node[BFcard,left=of a] (det) {Original detector};
+\draw[BFarrow] (t) -- (d); \draw[BFarrow] (d) -- (s);
+\draw[BFarrow] (s) -- node[right]{generate + train} (a);
+\draw[BFarrow] (a) -- node[above]{``watermarked''} (det);
+\end{tikzpicture}
+\caption[Learnability enables spoofing]{\textbf{Learnability enables spoofing}: the property that lets a watermark live in an open model's weights also lets an attacker train a model whose text the original detector attributes to the provider.}\label{fig:15-spoof}
+\end{figure}
+
+The darker side is \textbf{model spoofing}. Text from the student can train a second student, which also carries the watermark. An attacker who trains on Google's watermarked output obtains a model whose text the detector attributes to Google, although Google never generated it. A detectable watermark therefore does not prove which model produced a text. Moreover, a learned watermark is not permanent --- fine-tuning removes it --- and low-distortion watermarks (non-distortionary SynthID, Gumbel) are weak signals that need much more data to learn.
+
+\section{Summary and the State of Practice}
+Across the two watermarking chapters: \textbf{AI detectors} are post-hoc classifiers chasing a moving target, and humanisation defeats them. \textbf{Black-box watermarks} are easy to remove and give no proof. The \textbf{KGW watermark} gives a statistical proof, but must be built into generation by the provider and slightly distorts the distribution. \textbf{Distortion-free} schemes --- Gumbel-max and SynthID-Text --- change the sampler instead. \textbf{Training-time watermarks} plant secret associations in data for open models, and the same learnability enables spoofing.
+
+\begin{table}[htbp]\centering\small
+\caption{Text watermarking in deployed systems, as described in the lecture.}\label{tab:15-practice}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Provider} & \textbf{Status}\\
+\midrule
+Google Gemini & SynthID watermarks text (and, with other algorithms, images, audio and video); a public checker exists for some content.\\
+Anthropic Claude & The newest models carry an undisclosed watermark, likely SynthID-like, perhaps with homoglyphs and whitespace; no opt-out; older models unmarked; no public detector yet.\\
+OpenAI ChatGPT & No text watermark to public knowledge: one was built early but not released, citing disproportionate impact on non-native English speakers; images and audio carry provenance marks.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Most of the activity happened in 2023--24, and research continues on removing, attacking and improving watermarks, especially for open models.
+
+\section*{Questions and Answers}
+\begin{qabox}{Why must the green list change at every token?}
+A fixed list can be learned from watermarked text and then evaded, and it makes good sentences improbable whenever they need red words. Context-seeded lists differ per position yet can be recomputed by the detector.
+\end{qabox}
+\begin{qabox}{Why is min-hash preferred to additive hashing?}
+A single insertion or deletion changes any sum, but changes a minimum only if the edited token was the minimum --- probability about $1/h$.
+\end{qabox}
+\begin{qabox}{In what sense is SynthID ``distortion-free''?}
+All candidates are sampled from the model's own distribution and the g-values pick among them symmetrically, so, averaged over the key, each token is emitted with exactly its model probability.
+\end{qabox}
+\begin{qabox}{Why can a detectable watermark not prove which model wrote a text?}
+Watermarks are learnable: a model trained on watermarked output reproduces the watermark, so an attacker's model can produce text that the detector attributes to the original provider.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item KGW reseeds the green--red split at every step from the context and a secret key, adds $\delta$ to green logits, and detects with a $z$-test.
+\item Min-hashing and WinMax make detection robust to small edits and mixed text; normalisation defeats homoglyphs.
+\item $\delta$ and $\gamma$ trade strength for quality; at $\delta=2$, $\gamma=0.25$ about 45 tokens give $z>5$; $z=4$ and $z=5$ mean false-positive rates of about 1 in 30{,}000 and 1 in 3 million.
+\item The emoji attack and low-entropy text (code) are KGW's main weaknesses.
+\item SynthID-Text uses tournament sampling over pseudo-random g-values; it is distortion-free in expectation and showed no difference in user preference (68.24\% vs 68.13\%) in Gemini.
+\item Open models can be watermarked only through data; learnability also makes spoofing possible.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Reseed per token; keep the key secret.
+\item Push only where the model is unsure.
+\item Choose the threshold to fit the consequence.
+\item Change the sampler, not the distribution.
+\item What can be learned can be spoofed.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item With logits Goa 4, Shimla 1, Vizag 0, Munnar 1 and Goa and Munnar green, compute Munnar's probability for $\delta=0$ and $\delta=2$.
+\item A min-hash uses a window of $h=5$ tokens. If one token in the window is deleted, what is the probability that the seed is unchanged (ignoring the token that slides in)?
+\item With $\gamma=0.25$ and $T=45$, how many green tokens give $z=5$?
+\item Show that one round of SynthID tournament sampling emits token $x$ with probability $p(x)$, averaged over random g-values.
+\item In one tournament round between two \emph{distinct} tokens with independent uniform g-values, what is the probability that the winner has $g=1$?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $\delta=0$: $e^1/(e^4+e^1+e^0+e^1)=2.718/61.04\approx0.045$. $\delta=2$: $e^3/(e^6+e^1+e^0+e^3)=20.09/427.2\approx0.047$. Munnar barely gains because Goa was boosted too (Goa $0.894\to0.944$); the red tokens lose (Shimla $0.045\to0.006$).
+\item $1-1/5=4/5$.
+\item $\mu=11.25$, $\sigma=\sqrt{0.25\cdot0.75\cdot45}\approx2.90$; $g=11.25+5\times2.90\approx25.8$, i.e.\ 26 green tokens.
+\item Draw $y_1,y_2\sim p$. Both equal $x$ with probability $p(x)^2$, and then $x$ is emitted. Exactly one equals $x$ with probability $2p(x)(1-p(x))$; then $x$ wins if its g-value is 1 and the other's 0 (prob.\ $1/4$) or on a tie broken in its favour (prob.\ $\tfrac12\cdot\tfrac12$), i.e.\ $1/2$. Total $p(x)^2+p(x)(1-p(x))=p(x)$.
+\item The winner has $g=0$ only if both have $g=0$, probability $1/4$; so $3/4$.
+\end{enumerate}

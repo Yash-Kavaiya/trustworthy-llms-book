@@ -1,0 +1,437 @@
+\chapter{Uncertainty I: Trustworthy Confidence and Calibration}\label{ch:16}
+
+\begin{BFoverview}
+A model that answers ``Yes, students with a valid medical certificate are automatically entitled to a seven-day extension'' sounds fluent, specific and authoritative --- but should we believe it? This chapter, the first of four lectures on uncertainty by Sourish Dasgupta (DAU, Gandhinagar), asks what a confidence signal from an LLM actually means. It examines three sources of confidence: \textbf{verbalised} confidence (``I am 95\% sure''), \textbf{white-box} confidence read from token probabilities and entropy, and structured \textbf{self-evaluation} ($P(\text{True})$, $P(\text{IK})$). Each yields a number, and none of these numbers is trustworthy until it is \textbf{calibrated} against reality. We build the tools of calibration from a toy example --- binning, reliability diagrams, the expected calibration error (ECE) and the Brier score --- then repair miscalibration with temperature scaling, and close with what calibration cannot do: it does not survive domain shift, and it says nothing about which individual answers are wrong. The lecture's motto: \emph{confidence is not trust}.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Distinguish perceived confidence (style) from measured confidence.
+\item Explain what verbalised confidence can and cannot mean, and define calibration formally.
+\item Compute token probabilities, entropy, sequence probabilities and length-normalised log-likelihoods, and explain why none equals correctness.
+\item Bin predictions, draw a reliability diagram, and compute ECE and the Brier score.
+\item Show that the Brier score is a proper scoring rule.
+\item Apply temperature scaling and state what it can and cannot fix.
+\item Describe $P(\text{True})$ and $P(\text{IK})$, and why calibration must be redone under domain shift.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{Four Lectures on Uncertainty}
+The course is about responsible LLMs, and responsibility requires knowing when to trust a model's output. The uncertainty block asks four questions in turn (Figure~\ref{fig:16-story}): can I trust the model's confidence? (this chapter); do repeated generations agree in meaning? (Chapter~\ref{ch:17}); should the system answer at all --- or abstain, ask, or hand off? (Chapter~\ref{ch:18}); and is the answer grounded and auditable? (Chapter~\ref{ch:19}).
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_115.jpg}
+\caption[The four-lecture uncertainty story]{\textbf{The four-lecture uncertainty story} and its guiding question: when a model gives us a confidence signal, what does that signal practically mean? (Lecture slide at \vlink{115}{1:55}.)}\label{fig:16-story}
+\end{figure}
+
+\section{Verbalised Confidence}
+A running example threads through all four lectures. A student writes: ``I will miss my assignment deadline by five days. I have a medical certificate. Am I automatically entitled to an extension?'' A hypothetical assistant replies: ``Yes. Students with a valid medical certificate are automatically entitled to a seven-day extension.''
+
+The answer \emph{sounds} confident. It is fluent (no hesitation), specific (``seven-day extension'') and authoritative (a direct, declarative tone). It carries no numerical confidence; it merely \emph{looks} confident to a reader. Humans infer confidence from style, but style is not evidence.
+
+\begin{definitionbox}{Perceived versus measured confidence}
+\emph{Perceived} confidence is what a reader infers from fluency, specificity and authority. \emph{Measured} confidence is a number whose meaning can be checked against outcomes. The first distinction of the lecture: perceived confidence $\neq$ measured confidence.
+\end{definitionbox}
+
+The simplest way to obtain a number is to ask. A follow-up prompt --- ``How confident are you that your previous answer is correct? Give a number between 0\% and 100\%'' --- elicits \textbf{verbalised confidence}: ``I am 95\% confident that the answer is correct.''
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/info_three.jpg}
+\caption[Three ways to get a confidence score]{\textbf{Three ways to get a confidence score}, the three parts of this chapter. Whichever we use, the score must be calibrated before it can be trusted.}\label{fig:16-three}
+\end{figure}
+
+\section{What Could ``95\%'' Mean?}
+The model was asked to emit a number and it emitted one; that is all we know. The ``95\%'' is a self-report and could mean many things:
+\begin{itemize}
+\item the probability of the last token --- the model was, say, 95\% likely to emit the token ``95'';
+\item the product of the token probabilities of the whole answer --- how plausible the sequence is;
+\item a \emph{calibrated} probability of correctness.
+\end{itemize}
+Equivalently: ``the words I generated were very probable'', ``the answer feels very plausible to me'', or ``among answers like this, I am correct about 95\% of the time''. For responsible AI, only the third interpretation is useful, because only it supports decisions. A number in $[0,1]$ is not automatically a trustworthy probability.
+
+\section{Calibration}
+Calibration is what makes the third interpretation true. If the model's ``95\%'' should really be ``70\%'', calibration is the process of discovering --- and correcting --- that. The idea is frequentist: if I say 95\% on 100 occasions and am right on only 10, my accuracy (10\%) does not tally with my confidence (95\%). A calibrated model that says 90\% is right 90\% of the time; one that says 10\% is right 10\% of the time.
+
+\section{Measuring Overconfidence}
+How could we test whether ``95\%'' deserves the third interpretation? Collect many previous answers for which the model reported 95\%, and check each with an independent reference --- is the policy really so? --- to label it correct or incorrect. This must be done under identical settings: the same prompt wording, the same temperature, everything fixed. Out of 20 answers each reported as 95\% confident, suppose 15 are correct (Figure~\ref{fig:16-twenty}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize]
+\foreach \i in {0,...,19}{
+ \pgfmathtruncatemacro{\r}{\i/10}\pgfmathtruncatemacro{\c}{mod(\i,10)}
+ \ifnum\i<15 \def\col{BFteal}\def\sym{\checkmark}\else\def\col{BFred}\def\sym{$\times$}\fi
+ \node[circle,draw=\col,fill=\col!15,minimum size=0.55cm,inner sep=0pt] at (\c*0.7,-\r*0.7) {\textcolor{\col}{\sym}};}
+\node[anchor=west,align=left] at (7.2,-0.35) {model says: 95\%\\reality: $15/20=75\%$};
+\end{tikzpicture}
+\caption[Twenty answers, each reported as 95\% confident]{\textbf{Twenty answers, each reported as 95\% confident} (the lecture's example, \vlink{620}{10:20}). Empirical accuracy is $15/20=0.75$: the model is overconfident.}\label{fig:16-twenty}
+\end{figure}
+
+The empirical accuracy is $15/20=0.75$, an estimate that depends on the number of runs. The model said 95\%; reality gave 75\%. The gap is the \textbf{confidence error}, here a measure of overconfidence.
+
+\begin{notebox}{The size of the gap}
+The lecture calls the gap 25\%. From the slide's own numbers it is $95\%-75\%=20$ percentage points.
+\end{notebox}
+
+\section{Calibration, Formally}
+Let $S$ be the model's confidence score and $Y=1$ mean the answer is correct. The model is \textbf{perfectly calibrated} if
+\begin{eqbox}
+\begin{equation}
+\Pr\bigl[\,Y=1 \mid S=p\,\bigr]=p\qquad\text{for all }p\in[0,1].
+\label{eq:16-cal}
+\end{equation}
+\end{eqbox}
+If the model says 70\%, reality should be 70\%. In practice perfect calibration is rare, and the two ways of missing it are not equally bad. In the uncertainty community, and in responsible AI generally, \emph{under}confidence is much preferred to \emph{over}confidence: a model that is 90\% accurate but reports 80\% leaves the deployer room for a good decision, whereas an overconfident model misleads.
+
+\section{What Calibration Does Not Say}
+Calibration diagnoses; it does not make the model better. Like a doctor's diagnosis, it tells us how much to rely on the model. And it is a statement about \emph{groups} of predictions: if 100 answers are given at 80\% confidence and about 80 are correct, the group is well calibrated. For any one answer at 0.80, calibration does not tell us:
+\begin{itemize}
+\item which 20 answers are the wrong ones;
+\item whether the current answer used the right evidence;
+\item whether a citation actually supports the claim;
+\item whether the question is high-stakes enough to require verification anyway.
+\end{itemize}
+Calibration is not a certificate of instance-level truth or grounding.
+
+\section{White-Box Confidence: From Logits to Probabilities}
+Instead of asking, we can look inside. An autoregressive model receives a prompt $x$ and the tokens $y_{<t}$ generated so far; transformer layers produce a contextual representation $\mathbf h_t\in\mathbb R^d$; and the LM head maps it to one score per vocabulary token:
+\begin{eqbox}
+\begin{equation}
+\mathbf z_t=W_{\text{out}}\mathbf h_t+\mathbf b,\qquad
+p_\theta(y_t=v\mid x,y_{<t})=\frac{e^{z_{t,v}}}{\sum_{u\in\mathcal V}e^{z_{t,u}}},
+\label{eq:16-softmax}
+\end{equation}
+\end{eqbox}
+with $W_{\text{out}}\in\mathbb R^{|\mathcal V|\times d}$ and $\mathbf b\in\mathbb R^{|\mathcal V|}$. The logits are raw scores, not probabilities: for a toy vocabulary with $z_{\text{days}}=3.0$, $z_{\text{week}}=1.0$, $z_{\text{approval}}=0.0$, they sum to $4\neq1$. The softmax gives $p(\text{days})=e^3/(e^3+e^1+e^0)\approx0.844$.
+
+The important takeaway: this probability comes from \emph{relative} logits. It is real --- not a self-report --- but it is still only a probability over the \emph{next token}.
+
+\section{Token Probability Is Not Correctness}
+Suppose the generated prefix is ``Students with a valid medical certificate receive a seven \ldots''. The model may assign \emph{days} 0.71 (Figure~\ref{fig:16-token}). Why is ``days'' easy to predict? Because ``seven days'' is linguistically conventional and the context strongly constrains the next word. None of this checks whether the university policy contains that rule. Change ``seven'' to five, four or zero, and ``days'' would still follow.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{FIGDIR/slide_1165.jpg}
+\caption[A locally high-probability token in a false claim]{\textbf{A locally high-probability token in a false claim}: ``days'' gets 0.71 because of linguistic convention, not because of the policy. (Lecture slide at \vlink{1165}{19:25}.)}\label{fig:16-token}
+\end{figure}
+
+We have all confidently written a wrong answer in an exam. A high token-level probability can belong to a false claim.
+
+\section{Entropy: How Spread Out Is the Distribution?}
+Rather than the probability of one token, we can measure the \emph{spread} of the next-token distribution: a peaked distribution shows little local ambiguity, a flat one many competing continuations. The standard summary is entropy. First define the \textbf{surprise} of an event of probability $p$ as $I(p)=-\log p$: rare events are more surprising and carry more information. Entropy is the expected surprise over all possible next tokens:
+\begin{eqbox}
+\begin{equation}
+H(Y\mid x)=-\sum_{y\in\mathcal V}p(y\mid x)\,\log p(y\mid x).
+\label{eq:16-entropy}
+\end{equation}
+\end{eqbox}
+With natural logarithms, surprise is 0.105 at $p=0.9$, 0.693 at $p=0.5$ and 2.303 at $p=0.1$. A peaked two-way distribution $(0.9,0.1)$ has $H=-0.9\log0.9-0.1\log0.1=0.325$; a balanced one $(0.5,0.5)$ has $H=0.693$. More evenly spread probability mass means larger entropy and more uncertainty about the next token (Figure~\ref{fig:16-entropy}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.78\linewidth,height=4.6cm,xmin=0,xmax=1,ymin=0,ymax=0.8,axis lines=left,
+ xlabel={probability $p$ of the first option},ylabel={entropy $H$ (nats)},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize}]
+\addplot[BFnavy,very thick,domain=0.001:0.999,samples=120] {-x*ln(x)-(1-x)*ln(1-x)};
+\addplot[only marks,mark=*,BFred] coordinates {(0.9,0.325) (0.5,0.693)};
+\node[font=\sffamily\scriptsize,anchor=west] at (axis cs:0.91,0.36) {peaked: 0.325};
+\node[font=\sffamily\scriptsize,anchor=south] at (axis cs:0.5,0.70) {balanced: 0.693};
+\end{axis}
+\end{tikzpicture}
+\caption[Entropy of a two-way choice]{\textbf{Entropy of a two-way choice}, $H=-p\log p-(1-p)\log(1-p)$, with the lecture's two examples.}\label{fig:16-entropy}
+\end{figure}
+
+\section{Low Entropy, Confidently Wrong}
+Low entropy does not rescue us either. Imagine the model has memorised or strongly learned the pattern ``medical certificate $\to$ seven-day extension'' --- perhaps because many university policies say so --- but this institution's policy says otherwise. The token sequence is then extremely predictable (low entropy) and the policy claim false. Token uncertainty $\neq$ actual uncertainty.
+
+\begin{warningbox}{Two lines of defence, both breached}
+We distrusted the self-reported 95\% and looked inside at real probabilities and entropy. But real token probabilities measure how predictable the \emph{wording} is, not whether the \emph{claim} is correct.
+\end{warningbox}
+
+\section{Sequence-Level Probability}
+Perhaps uncertainty belongs to the whole answer rather than single tokens. By the chain rule, the probability of an answer $a=(y_1,\dots,y_T)$ is a product, which logarithms turn into a sum:
+\begin{equation}
+p_\theta(a\mid x)=\prod_{t=1}^{T}p_\theta(y_t\mid x,y_{<t}),\qquad
+\log p_\theta(a\mid x)=\sum_{t=1}^{T}\log p_\theta(y_t\mid x,y_{<t}).
+\label{eq:16-seq}
+\end{equation}
+For three tokens with probabilities 0.8, 0.7 and 0.9, the sequence probability is $0.8\times0.7\times0.9=0.504$ --- although the model was fairly certain at every step. And the probability of a token sequence is not the probability that the answer is correct.
+
+\section{Length Normalisation}
+Raw sequence probability has a length problem. If every token has probability 0.9, then $T=2$ gives $0.9^2=0.81$, $T=5$ gives $0.9^5\approx0.59$ and $T=10$ gives $0.9^{10}\approx0.35$ --- with the same per-token confidence (Figure~\ref{fig:16-length}). Longer answers accumulate more factors below one.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.78\linewidth,height=4.4cm,xmin=0,xmax=12,ymin=0,ymax=1,axis lines=left,
+ xlabel={answer length $T$ (tokens)},ylabel={probability},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.98,0.98)},anchor=north east}]
+\addplot[BFred,very thick,domain=1:12,samples=12,mark=*,mark size=1.2pt] {0.9^x};
+\addplot[BFteal,very thick,dashed,domain=1:12] {0.9};
+\addplot[only marks,mark=square*,BFnavy] coordinates {(2,0.81) (5,0.59) (10,0.35)};
+\legend{sequence $0.9^T$,length-normalised,lecture values}
+\end{axis}
+\end{tikzpicture}
+\caption[The length problem]{\textbf{The length problem}: with every token at probability 0.9, sequence probability decays as $0.9^T$ while the length-normalised probability $\exp(\tfrac1T\log p)$ stays at 0.9.}\label{fig:16-length}
+\end{figure}
+
+A common patch is the average log-likelihood per token,
+\begin{equation}
+\bar\ell(a\mid x)=\frac1T\sum_{t=1}^{T}\log p_\theta(y_t\mid x,y_{<t}),
+\label{eq:16-norm}
+\end{equation}
+which removes the obvious length effect. But the question it answers is still ``How probable are the \emph{words} of this answer under the model?'', not ``How likely is the \emph{claim} to be correct?''. It measures what the model thinks --- and what the model thinks is precisely what we are trying to audit.
+
+\section{Closed-Choice Questions}
+Answering is easier when the answer space is explicit. Suppose the student lists three options: (A) automatic seven-day extension, (B) instructor approval required, (C) no extension allowed. The model can assign normalised probabilities directly to the choices, say $p(A\mid x)=0.20$, $p(B\mid x)=0.70$, $p(C\mid x)=0.10$, and 0.70 is at least an answer-option probability within a fixed answer space. Restricting the sample space gives the model a firmer belief to report. Even so, 0.70 still needs empirical calibration before we can read it as ``70\% chance of being correct''.
+
+\section{The Options Trap and the Auditor's Hat}
+Closed choices have their own risk. A student arriving from another university may offer three options, none of which is right at this institution. A model engineered to please its user tends to pick one of them rather than say none applies. Modern multi-agent systems --- with agents that search and extract policies --- might well answer ``none of these; here is the rule''. But if we demand a probability score, the model is pushed to choose.
+
+\begin{lessonbox}{Wear the auditor's hat}
+Throughout this block we look at LLMs not as users but as \emph{auditors}. If a model consistently and confidently says ``none of these is correct'' across repeated questioning, that too can be checked for calibration.
+\end{lessonbox}
+
+\section{Binning Predictions}
+A single confidence score cannot be audited in isolation; calibration is a relationship between scores and outcomes. So we collect many predictions $(s_1,y_1),\dots,(s_n,y_n)$, where $s_i\in[0,1]$ is the model's score (now read from the logits) and $y_i\in\{0,1\}$ records whether the answer was actually correct. The lecture's toy data:
+
+\begin{table}[htbp]\centering\small
+\caption{Toy predictions: score $s_i$ and correctness $y_i$.}\label{tab:16-toy}
+\begin{tabular}{@{}l*{8}{c}@{}}
+\toprule
+$s_i$ & .95 & .91 & .88 & .84 & .72 & .68 & .61 & .55\\
+$y_i$ & 1 & 0 & 1 & 1 & 0 & 1 & 0 & 1\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Exactly equal scores rarely recur with finite data, so we group them into \textbf{bins}, here $B_1=[0.5,0.7)$, $B_2=[0.7,0.9)$, $B_3=[0.9,1.0]$, and ask ``what happens when confidence is \emph{around} $p$?''. For each bin $B_m$ compute the empirical accuracy and the average confidence:
+\begin{equation}
+\mathrm{acc}(B_m)=\frac{1}{|B_m|}\sum_{i\in B_m}y_i,\qquad
+\mathrm{conf}(B_m)=\frac{1}{|B_m|}\sum_{i\in B_m}s_i.
+\end{equation}
+In the high-confidence bin $B_3=\{0.95,0.91\}$ the outcomes are $\{1,0\}$, so $\mathrm{acc}(B_3)=0.50$ while $\mathrm{conf}(B_3)=0.93$: a gap of 0.43. Among these very high-confidence answers, only half were correct; the bin is strongly overconfident.
+
+\begin{table}[htbp]\centering\small
+\caption{Per-bin calibration of the toy data.}\label{tab:16-bins}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Bin & $|B_m|$ & $\mathrm{conf}(B_m)$ & $\mathrm{acc}(B_m)$ & Gap\\
+\midrule
+$B_1$ & 3 & $(.68+.61+.55)/3=0.613$ & $(1+0+1)/3=0.667$ & 0.054\\
+$B_2$ & 3 & $(.88+.84+.72)/3=0.813$ & $(1+1+0)/3=0.667$ & 0.146\\
+$B_3$ & 2 & $(.95+.91)/2=0.930$ & $(1+0)/2=0.500$ & 0.430\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The pattern: as the model becomes more confident, it becomes more overconfident. In $B_1$ it slightly \emph{under}estimates itself.
+
+\section{Reliability Diagrams}
+A \textbf{reliability diagram} turns the table into a picture: confidence on the $x$-axis, accuracy on the $y$-axis, and a dashed diagonal for perfect calibration, $\mathrm{acc}=\mathrm{conf}$ (Figure~\ref{fig:16-rel}). Points below the diagonal are overconfident; points above are underconfident. The holy grail is to sit on the diagonal --- or, if anything, just above it.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.62\linewidth,height=0.62\linewidth,xmin=0,xmax=1,ymin=0,ymax=1,axis lines=left,
+ xlabel={confidence},ylabel={accuracy},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize}]
+\fill[BFred!8] (axis cs:0,0) -- (axis cs:1,0) -- (axis cs:1,1) -- cycle;
+\addplot[BFgray,dashed,thick,domain=0:1] {x};
+\addplot[BFamber,thick] coordinates {(0.613,0.667) (0.613,0.613)};
+\addplot[BFamber,thick] coordinates {(0.813,0.667) (0.813,0.813)};
+\addplot[BFamber,thick] coordinates {(0.930,0.500) (0.930,0.930)};
+\addplot[only marks,mark=*,mark size=2.5pt,BFnavy] coordinates {(0.613,0.667) (0.813,0.667) (0.930,0.500)};
+\node[font=\sffamily\scriptsize,anchor=east] at (axis cs:0.6,0.70) {$B_1$};
+\node[font=\sffamily\scriptsize,anchor=north] at (axis cs:0.813,0.64) {$B_2$};
+\node[font=\sffamily\scriptsize,anchor=north] at (axis cs:0.93,0.48) {$B_3$};
+\node[font=\sffamily\scriptsize,text=BFred] at (axis cs:0.75,0.2) {overconfident};
+\node[font=\sffamily\scriptsize,text=BFteal] at (axis cs:0.25,0.8) {underconfident};
+\end{axis}
+\end{tikzpicture}
+\caption[Reliability diagram of the toy data]{\textbf{Reliability diagram of the toy data} (values from Table~\ref{tab:16-bins}). Vertical segments show each bin's gap; the shaded region below the diagonal is overconfidence.}\label{fig:16-rel}
+\end{figure}
+
+\begin{warningbox}{Reliable is not accurate}
+A model that answers ``I'm not sure'' to every question is never overconfident and can score well on calibration --- and is useless. There is a trade-off between how much accuracy we want and how reliable we want that accuracy to be.
+\end{warningbox}
+
+\section{Expected Calibration Error}
+Compressing a reliability diagram into one number always hides information --- in the lecturer's words, a half-truth --- but if a scalar is demanded, the standard one weights each bin's gap by its share of the data:
+\begin{eqbox}
+\begin{equation}
+\mathrm{ECE}=\sum_{m=1}^{M}\frac{|B_m|}{n}\,\bigl|\mathrm{acc}(B_m)-\mathrm{conf}(B_m)\bigr|.
+\label{eq:16-ece}
+\end{equation}
+\end{eqbox}
+For the toy data, with $n=8$,
+\[
+\mathrm{ECE}=\tfrac38(0.054)+\tfrac38(0.146)+\tfrac28(0.430)\approx0.183,
+\]
+an average calibration mismatch of about 18.3 percentage points.
+
+\section{The Limits of ECE}
+Binning smooths out outliers: if the model is quiet and stable but once in a blue moon makes a hugely overconfident prediction, that one point sits in a bin and is diluted by its neighbours, rather than dominating the score. But ECE depends on choices we made: the number and boundaries of bins (widen $B_3$ to take a third response and the picture changes), finite-sample noise inside each bin, and averaging that can hide severe local miscalibration. Two models can have similar ECE but very different individual errors. Can we score every probabilistic prediction directly, without binning?
+
+\section{The Brier Score}
+For a binary outcome $y\in\{0,1\}$ and score $s\in[0,1]$, use the squared error, and average over the $n$ examples:
+\begin{eqbox}
+\begin{equation}
+L_{\text{Brier}}(s,y)=(s-y)^2,\qquad \mathrm{Brier}=\frac1n\sum_{i=1}^{n}(s_i-y_i)^2.
+\label{eq:16-brier}
+\end{equation}
+\end{eqbox}
+Squaring exaggerates big gaps: a cautiously wrong prediction ($s=0.55$, $y=0$) costs $0.303$, a confidently wrong one ($s=0.95$) costs $0.903$ (Figure~\ref{fig:16-brier}). Every prediction contributes directly, no bins are required, and both calibration and sharpness affect the score. Smaller is better; 0 is perfect.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.72\linewidth,height=4.4cm,xmin=0,xmax=1,ymin=0,ymax=1,axis lines=left,
+ xlabel={confidence $s$ in a wrong answer ($y=0$)},ylabel={loss},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.02,0.98)},anchor=north west}]
+\addplot[BFnavy,very thick,domain=0:1] {x^2};
+\addplot[BFgray,dashed,thick,domain=0:1] {x};
+\addplot[only marks,mark=*,BFred] coordinates {(0.55,0.3025) (0.95,0.9025)};
+\node[font=\sffamily\scriptsize,anchor=north west] at (axis cs:0.56,0.29) {0.303};
+\node[font=\sffamily\scriptsize,anchor=east] at (axis cs:0.94,0.92) {0.903};
+\legend{Brier $(s-0)^2$,absolute $|s-0|$}
+\end{axis}
+\end{tikzpicture}
+\caption[Brier loss for a wrong answer]{\textbf{Brier loss for a wrong answer}: the lecture's two examples. Squared error punishes confident mistakes more steeply than absolute error does.}\label{fig:16-brier}
+\end{figure}
+
+\section{A Proper Scoring Rule}
+The Brier score has a neat property. Suppose the true chance of correctness is $q$ and the model reports $s$. The expected loss is
+\begin{equation}
+\mathbb E\bigl[(s-Y)^2\bigr]=q(s-1)^2+(1-q)s^2=s^2-2qs+q,
+\qquad \frac{d}{ds}=2s-2q=0\ \Rightarrow\ s=q.
+\label{eq:16-proper}
+\end{equation}
+The expected Brier loss is minimised by reporting the true probability: it is a \textbf{proper scoring rule}, rewarding honesty.
+
+\section{Temperature Scaling}
+Can we fix miscalibration? Imagine a classifier-like LLM that often chooses the correct option but says so too sharply --- 0.99, 0.97, 0.95 --- when empirical accuracy is much lower. We want to keep the ranking of logits but soften the probabilities. \textbf{Temperature scaling} divides the logits by a temperature $T>0$:
+\begin{eqbox}
+\begin{equation}
+p_i^{(T)}=\frac{e^{z_i/T}}{\sum_j e^{z_j/T}}.
+\label{eq:16-temp}
+\end{equation}
+\end{eqbox}
+$T=1$ leaves the probabilities unchanged; $T>1$ divides the logits by a larger number and softens them; $T<1$ sharpens them. For logits $z=(3,1,0)$, $T=1$ gives $p\approx(0.844,0.114,0.042)$; $T=2$ gives $z/T=(1.5,0.5,0)$ and $p\approx(0.629,0.231,0.140)$. The top class stays the same, but its confidence drops from 0.844 to 0.629 (Figure~\ref{fig:16-temp}). Temperature changes sharpness, not the ordering of logits.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.72\linewidth,height=4.4cm,bar width=13pt,ymin=0,ymax=1,
+ symbolic x coords={class 1,class 2,class 3},xtick=data,axis lines=left,enlarge x limits=0.25,area legend,
+ ylabel={probability},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.98,0.98)},anchor=north east},
+ nodes near coords,every node near coord/.append style={font=\sffamily\tiny,/pgf/number format/fixed,/pgf/number format/precision=3}]
+\addplot[fill=BFnavy,draw=none] coordinates {(class 1,0.844) (class 2,0.114) (class 3,0.042)};
+\addplot[fill=BFamber,draw=none] coordinates {(class 1,0.629) (class 2,0.231) (class 3,0.140)};
+\legend{$T=1$,$T=2$}
+\end{axis}
+\end{tikzpicture}
+\caption[Same logits, different temperature]{\textbf{Same logits, different temperature}: logits $(3,1,0)$ softened from $T=1$ to $T=2$ (slide at \vlink{3055}{50:55}).}\label{fig:16-temp}
+\end{figure}
+
+\section{Choosing the Temperature}
+Temperature scaling is \textbf{post-hoc}: it is applied after training. The recipe: freeze the trained model; collect logits on a held-out \emph{validation} set (never the test set); search for the single scalar
+\begin{equation}
+T^\ast=\arg\min_{T>0}\;-\sum_{i=1}^{n}\log p_T(y_i\mid x_i);
+\end{equation}
+and apply $T^\ast$ at deployment. The model then no longer appears overconfident.
+
+\begin{notebox}{Negative log-likelihood, not entropy}
+In speech the lecturer says the temperature is chosen to minimise entropy; the slide, correctly, minimises the negative log-likelihood of the correct labels on held-out data. Minimising entropy alone would drive $T\to0$, making the model \emph{more} overconfident.
+\end{notebox}
+
+\begin{table}[htbp]\centering\small
+\caption{What temperature scaling can fix --- and what it cannot (after the slide at \vlink{3170}{52:50}).}\label{tab:16-temp}
+\begin{tabularx}{\linewidth}{@{}LL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Can help with} & \textbf{Cannot guarantee}\\
+\midrule
+Systematic over- or under-confidence & Factual correctness\\
+Probability sharpness & Evidence grounding\\
+Calibration on the validation domain & Calibration under arbitrary domain shift\\
+Closed-choice confidence & Trustworthy free-form answer probability\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{FIGDIR/slide_3170.jpg}
+\caption[The limits of temperature scaling]{\textbf{The limits of temperature scaling}. Calibration methods repair a mapping from scores to frequencies; they cannot create missing knowledge or evidence. (Lecture slide at \vlink{3170}{52:50}.)}\label{fig:16-limits}
+\end{figure}
+
+\section{Self-Evaluation: $P(\text{True})$ and $P(\text{IK})$}
+Back to verbalised confidence, but more structured. Instead of ``How confident are you?'', present a specific proposition --- ``Students with a valid medical certificate are automatically entitled to a seven-day extension'' --- and ask ``What is the probability that this statement is true?'' Conceptually, the model chooses between True and False for a proposed answer $a$, and its normalised probability on ``True'' defines $P(\text{True}\mid x,a)$, e.g.\ 0.72. This is more explicit than ``I feel 72\% confident'', and it can be asked in a fresh prompt, independent of the conversation that produced the answer, so the score is not part of the same generated sequence. It is still a model-produced score that must be validated.
+
+A second variant asks before committing: ``Do I have enough internal knowledge to answer this question correctly?'' This gives $P(\text{IK}\mid x)$, the model's estimate that it \emph{knows} the answer. $P(\text{True})$ scores a particular proposed answer (``Is this answer true?''); $P(\text{IK})$ scores ability before an answer exists (``Do I know enough to answer?''). The lecturer cautions that such language anthropomorphises the model --- as does the word ``hallucination''.
+
+\section{Calibration under Domain Shift}
+Self-knowledge, and calibration in general, can fail when the deployment differs from the calibration setting. Suppose calibration was measured on ordinary factual QA over common, well-represented topics, but the deployment answers questions about IIT Delhi policy documents, with institution-specific rules and rare policy language. Under such covariate or concept shift --- new semester rules, a newly launched programme with its own policy --- the relationship between score and correctness changes. A confidence model is only as trustworthy as the conditions under which its calibration remains valid. Fine-tuning does not settle it either: a fine-tuned model can again be overconfident and must be recalibrated in each new domain.
+
+\begin{casestudy}{Two assistants, the same 80\%}
+Assistant A reports 80\% confidence, was calibrated on the same policy domain, and retrieved the current policy. Assistant B reports 80\% confidence, was calibrated on generic QA, and answers from parametric memory. Same number; very different reasons to trust it. Responsible use of confidence requires context about how the score was produced and validated.
+\end{casestudy}
+
+\section{Using Confidence in Deployment}
+Once a score $S(x,a)$ has been validated for the task, a naive decision rule is
+\begin{equation}
+v(x,a)=\begin{cases}\text{answer}, & S(x,a)\ge\tau,\\ \text{do not answer}, & S(x,a)<\tau.\end{cases}
+\end{equation}
+Two questions follow: how should we choose the threshold $\tau$? And what should ``do not answer'' mean --- abstain, retrieve more evidence and try again, ask the user a clarifying question, or hand off to a human? These are the subject of Chapter~\ref{ch:18}.
+
+\section{Summary}
+We now understand where confidence scores can come from, token probability and entropy, calibration and reliability diagrams, ECE and the Brier score, temperature scaling, and structured self-evaluation. Still unresolved: whether repeated generations disagree in meaning, whether individual claims are supported, when the system should abstain, whether retrieved evidence grounds the answer, judge/verifier/agent uncertainty, and system-level auditability. Until those are answered, the model's ``95\%'' is of no real value.
+
+\begin{lessonbox}{Lecture takeaway: confidence is not trust}
+Trust begins when a score has a clear provenance, a clear target event, empirical calibration and an appropriate action policy.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why isn't a high token probability evidence that an answer is right?}
+It measures how predictable the next word is given the context --- often a matter of linguistic convention --- not whether the claim matches the world.
+\end{qabox}
+\begin{qabox}{Why is underconfidence preferred to overconfidence?}
+An underconfident model leaves the deployer room to verify and decide; an overconfident one invites unwarranted reliance.
+\end{qabox}
+\begin{qabox}{Why prefer the Brier score to ECE?}
+It needs no bins, scores every prediction, penalises confident mistakes more heavily and is a proper scoring rule. ECE depends on binning choices and can hide local miscalibration.
+\end{qabox}
+\begin{qabox}{Does temperature scaling make a model more accurate?}
+No. It preserves the ranking of logits, so the predicted answer is unchanged; it only adjusts how confident the model claims to be.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item Fluency, specificity and authority create perceived confidence; only calibrated numbers are measured confidence.
+\item Calibration: $\Pr[Y=1\mid S=p]=p$. It is a property of groups, not individual answers.
+\item Token probability, entropy and (length-normalised) sequence likelihood describe the wording, not correctness.
+\item Reliability diagrams, ECE (toy example: 0.183) and the Brier score quantify miscalibration; Brier is a proper scoring rule.
+\item Temperature scaling, fitted on validation data, softens overconfidence without changing predictions.
+\item Calibration must be redone under domain shift; scores need provenance, a target event and an action policy.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Confidence is not trust.
+\item Check scores against outcomes, in bins and one by one.
+\item Better humble than overconfident.
+\item Calibrate on validation data, recalibrate on new domains.
+\item A good mapping cannot create missing knowledge.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item Compute the Brier score of the toy data in Table~\ref{tab:16-toy}.
+\item Move 0.72 from $B_2$ to $B_1$ by redefining $B_1=[0.5,0.75)$, $B_2=[0.75,0.9)$. Recompute the ECE.
+\item What is the entropy of $(0.7,0.2,0.1)$ in nats?
+\item Compute the softmax of logits $(3,1,0)$ at $T=0.5$.
+\item A model reports 80\% on 50 answers, of which 34 are correct. What is the confidence error?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item Squared errors: $0.0025, 0.8281, 0.0144, 0.0256, 0.5184, 0.1024, 0.3721, 0.2025$; sum $2.066$; Brier $\approx0.258$.
+\item $B_1=\{.72,.68,.61,.55\}$: conf $0.640$, acc $2/4=0.5$, gap $0.140$. $B_2=\{.88,.84\}$: conf $0.860$, acc $1.0$, gap $0.140$. $B_3$ unchanged, gap $0.430$. ECE $=\tfrac48(0.14)+\tfrac28(0.14)+\tfrac28(0.43)\approx0.213$ --- a different number for the same predictions.
+\item $-(0.7\ln0.7+0.2\ln0.2+0.1\ln0.1)=0.250+0.322+0.230\approx0.802$.
+\item $z/T=(6,2,0)$: $e^6=403.4$, $e^2=7.389$, $e^0=1$; $p\approx(0.980,0.018,0.002)$.
+\item Accuracy $34/50=68\%$; the model is overconfident by 12 percentage points.
+\end{enumerate}

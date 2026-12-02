@@ -1,0 +1,376 @@
+\renewcommand{\BFvid}{IlbwS-MtleM}
+\chapter{Introduction to Transformers II: Pre-training, Instruction Tuning and PEFT}\label{ch:4}
+
+\begin{BFoverview}
+The original Transformer was trained from scratch for one task, machine translation. The models we call LLMs are instead trained in stages: first \emph{pre-trained} on raw text so that they learn the language, then adapted to tasks. This chapter covers that pipeline. It shows how each Transformer family is pre-trained --- next-token prediction for decoders, masked language modelling and next-sentence prediction for BERT, and input corruption for the encoder--decoders BART and T5 --- and why decoder-only models won. It then explains why even GPT-3 needed \emph{instruction fine-tuning}, how instruction data is built (FLAN templates, Self-Instruct, Evol-Instruct, Orca), and how parameter-efficient fine-tuning (adapters, prefix and prompt tuning, BitFit, and LoRA with its many variants) adapts a huge model to a small dataset.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Contrast static word vectors with pre-trained contextual models, and pre-training with fine-tuning.
+\item Describe the pre-training objectives of decoder-only, encoder-only and encoder--decoder Transformers.
+\item Explain BERT's 15\% / 80--10--10 masking rule, next-sentence prediction and the role of the \texttt{[CLS]} token.
+\item Explain why base models fail to follow instructions, and how FLAN, Self-Instruct, Evol-Instruct and Orca build instruction data.
+\item Classify PEFT methods as additive, selective or reparameterisation, and compute the parameter savings of LoRA.
+\end{itemize}
+\end{objectivesbox}
+
+\begin{videobox}{Lec 04 --- Introduction to Transformers - II}
+Source lecture: \href{https://youtu.be/IlbwS-MtleM}{\texttt{youtu.be/IlbwS-MtleM}} (1:19:38). Each time opens the lecture where the section's material begins.\par\smallskip
+\begin{tabularx}{\linewidth}{@{}p{1.5cm}L@{}}
+\href{https://youtu.be/IlbwS-MtleM?t=3}{\texttt{0:03}} & 1.\ From Pre-trained Vectors to Pre-trained Models\\
+\href{https://youtu.be/IlbwS-MtleM?t=335}{\texttt{5:35}} & 2.\ Three Transformer Families\\
+\href{https://youtu.be/IlbwS-MtleM?t=452}{\texttt{7:32}} & 3.\ Pre-training Decoder-only Models\\
+\href{https://youtu.be/IlbwS-MtleM?t=669}{\texttt{11:09}} & 4.\ BERT: Masked Language Modelling\\
+\href{https://youtu.be/IlbwS-MtleM?t=1051}{\texttt{17:31}} & 5.\ Next-Sentence Prediction and the CLS Token\\
+\href{https://youtu.be/IlbwS-MtleM?t=1735}{\texttt{28:55}} & 6.\ Fine-tuning BERT for Question Answering\\
+\href{https://youtu.be/IlbwS-MtleM?t=2224}{\texttt{37:04}} & 7.\ Pre-training Encoder--Decoder Models: BART and T5\\
+\href{https://youtu.be/IlbwS-MtleM?t=2715}{\texttt{45:15}} & 8.\ Why Base Models Need Instruction Tuning\\
+\href{https://youtu.be/IlbwS-MtleM?t=3051}{\texttt{50:51}} & 9.\ Building Instruction Data\\
+\href{https://youtu.be/IlbwS-MtleM?t=3740}{\texttt{1:02:20}} & 10.\ Parameter-Efficient Fine-Tuning\\
+\href{https://youtu.be/IlbwS-MtleM?t=4472}{\texttt{1:14:32}} & 11.\ Low-Rank Adaptation\\
+\end{tabularx}
+\end{videobox}
+
+\section{From Pre-trained Vectors to Pre-trained Models}
+The story so far: language models and how to evaluate them; neural LMs, RNNs, LSTMs and GRUs; and pre-trained word vectors such as word2vec and GloVe. Those vectors are \textbf{static}: they do not depend on context. The word \emph{bank} gets one vector whether it is a river bank or a financial bank. The last chapter introduced the Transformer, with its encoder stack (multi-head self-attention and a feed-forward network in every layer, with add \& norm in between) and decoder stack (masked multi-head self-attention, cross-attention and a feed-forward network).
+
+The 2017 Transformer paper did not pre-train anything: it showed the architecture was very effective for machine translation. In 2018--2019 researchers realised that these models were so big that not everyone could train them from scratch for every task. The answer was two rounds of training:
+\begin{itemize}
+\item \textbf{Pre-training} starts from random weights and updates them on large amounts of raw text so that the model learns the nitty-gritty of the language --- part-of-speech information, semantics, named entities and much more --- but not any particular task.
+\item \textbf{Fine-tuning} then updates the pre-trained weights on task data so that the model specialises.
+\end{itemize}
+The move was ``from pre-trained \emph{vectors} to pre-trained \emph{models}''.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{chapters/04_transformers-2-pretraining-peft/figures/info_stages.jpg}
+\caption[From raw text to assistant]{\textbf{From raw text to assistant.} Pre-training teaches the language; instruction tuning teaches the model to follow instructions; alignment (next chapter) teaches it which of its possible answers people prefer.}\label{fig:4-stages}
+\end{figure}
+
+\section{Three Transformer Families}
+In 2018 Google's BERT showed that the decoder stack is not needed for many tasks: an \textbf{encoder-only} model suffices. GPT, GPT-2 and GPT-3 (2018--2020) took the opposite view: encoder models are hard to customise for different tasks, while a \textbf{decoder-only} model is very easy to pre-train and can solve every task as next-token prediction. A third group kept both stacks, as in the original Transformer, and pre-trained \textbf{encoder--decoder} models.
+
+\begin{table}[htbp]\centering\small
+\caption[The three Transformer families]{\textbf{The three Transformer families} and how each is pre-trained.}\label{tab:4-families}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.2\linewidth}>{\raggedright\arraybackslash}p{0.25\linewidth}L@{}}
+\toprule
+\textsf{\textbf{Family}} & \textsf{\textbf{Examples}} & \textsf{\textbf{Pre-training objective}}\\
+\midrule
+Decoder-only & GPT, LLaMA, Mistral & Next-token prediction (causal language modelling) with masked self-attention\\
+Encoder-only & BERT, RoBERTa, DeBERTa & Masked language modelling (+ next-sentence prediction in BERT)\\
+Encoder--decoder & T5, BART & Reconstruct a corrupted input (span corruption, deletion, permutation, \dots)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Pre-training Decoder-only Models}
+The decoder-only model keeps the decoder stack minus cross-attention (there is no encoder to attend to): positional embeddings, masked multi-head self-attention and a feed-forward network, repeated layer after layer. The objective is next-token prediction. For the input \texttt{<start> I am going to school <end>}, the output at \texttt{<start>} should be \emph{I}, at \emph{I} it should be \emph{am}, at \emph{am} it should be \emph{going}, and so on. Masking ensures that \emph{I} knows nothing about \emph{am}, while \emph{am} knows about \emph{I}.
+
+At every position the ground-truth distribution is the \textbf{one-hot} vector of the true next token, so no sampling is needed during training: the model's predicted distribution $\hat{y}_t$ is compared with the one-hot target $y_t$ by cross-entropy, and the losses are summed and backpropagated:
+\begin{eqbox}
+\begin{equation}
+\mathcal{L}_{\text{CLM}} = -\sum_{t=1}^{T} \log P_\theta(x_t \mid x_{<t}) = \sum_{t=1}^{T} \mathrm{CE}\big(y_t, \hat{y}_t\big).
+\label{eq:4-clm}
+\end{equation}
+\end{eqbox}
+All positions are predicted in parallel --- the beauty of the Transformer. Remember: \emph{training is parallel, but inference is sequential}.
+
+\begin{warningbox}{Sampling is not differentiable}
+Whenever a sampling step sits inside a model, backpropagation cannot pass through it: the chain of derivatives breaks. Teacher-forced training avoids sampling entirely by scoring the one-hot target.
+\end{warningbox}
+
+In practice, pre-training a decoder is straightforward: scrape text from the internet, feed one sequence after another, and let the model predict each sequence token by token.
+
+\section{BERT: Masked Language Modelling}
+BERT (Bidirectional Encoder Representations from Transformers) uses the encoder stack with \emph{unmasked} self-attention: every token sees every other token. To give it something to predict, some input tokens are hidden. In \emph{I like going to the park in the evening}, the embedding of \emph{park} is replaced by the embedding of a special \texttt{[MASK]} token (a special token, like \texttt{<start>} and \texttt{<end>}).
+
+Which tokens, how many, and what loss? BERT selects \textbf{15\%} of the tokens --- a lot, for a model of roughly 340~million parameters (BERT-large) trained on many tokens --- and of those:
+\begin{itemize}
+\item \textbf{80\%} are replaced by \texttt{[MASK]};
+\item \textbf{10\%} are replaced by a random word (\emph{park} $\to$ \emph{garden} or \emph{tree});
+\item \textbf{10\%} are left unchanged.
+\end{itemize}
+The loss is computed \emph{only at the selected positions}: at each, the target is the one-hot encoding of the original word. This is \textbf{masked language modelling (MLM)}.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar stacked,width=0.92\linewidth,height=3.2cm,xmin=0,xmax=100,bar width=14pt,ytick=\empty,axis lines*=left,
+ xlabel={\% of the selected 15\% of tokens},xlabel style={font=\sffamily\scriptsize},xticklabel style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.5,1.25)},anchor=south,legend columns=3},nodes near coords,nodes near coords style={font=\sffamily\scriptsize\bfseries,text=white}]
+\addplot[fill=BFteal,draw=BFteal] coordinates {(80,0)}; \addplot[fill=BFamber,draw=BFamber] coordinates {(10,0)}; \addplot[fill=BFviolet,draw=BFviolet] coordinates {(10,0)};
+\legend{replaced by \texttt{[MASK]},replaced by a random word,kept unchanged}
+\end{axis}
+\end{tikzpicture}
+\caption[BERT's masking rule]{\textbf{BERT's masking rule.} Fifteen per cent of tokens are selected for prediction; the 80/10/10 split keeps the model from learning to predict only at \texttt{[MASK]} positions.}\label{fig:4-mlm}
+\end{figure}
+
+\begin{qabox}{Why leave 10\% of the selected tokens unchanged?}
+If the model were only ever trained to fill \texttt{[MASK]} positions, it would learn to predict well \emph{only} where \texttt{[MASK]} appears --- yet \texttt{[MASK]} never appears at fine-tuning or test time. Keeping some tokens unchanged (and corrupting others randomly) forces it to produce good representations for every token.
+\end{qabox}
+
+\section{Next-Sentence Prediction and the CLS Token}
+MLM teaches \emph{intra-sentence} dynamics: one sequence goes in, some of its tokens are predicted. To teach \emph{inter-sentence} dynamics, BERT adds \textbf{next-sentence prediction (NSP)}, a binary classification task built automatically from the corpus. Each training instance is a pair of sentences: 50\% are positive pairs $(s_i,s_j)$ where $s_j$ really follows $s_i$, and 50\% negative pairs $(s_m,s_n)$ where it does not.
+
+The pair is fed as \texttt{[CLS]} $s_i$ \texttt{[SEP]} $s_j$, with a special \texttt{[CLS]} (``classification'') token \emph{prepended}. On top of the final activation of \texttt{[CLS]} sits a \textbf{classification head}: with a hidden size of 1024, a linear layer $W\in\mathbb{R}^{1024\times 2}$ maps the vector to two scores, converted to probabilities such as $(0.8, 0.2)$ and compared with the ground truth $(1,0)$ by cross-entropy.
+
+\begin{qabox}{Why a dedicated \texttt{[CLS]} token, and why prepend it?}
+Concatenating all final activations into the classifier would make its input grow with the sequence (20 tokens $\times$ 1024 dimensions). Putting the head on an ordinary word such as \emph{I} is biased: that word's activation has attended to everything, \emph{including itself}, and the query--key dot product tends to favour itself. \texttt{[CLS]} is not part of the input, so its representation is a less biased summary of the pair.
+\end{qabox}
+
+\begin{notebox}{Activations, not embeddings}
+The vectors a Transformer produces at each layer are, strictly, \textbf{activation vectors}. The interpretability literature (Part~VIII of this book) uses that name throughout.
+\end{notebox}
+
+MLM and NSP are trained together. A single input such as \texttt{[CLS] I am [MASK] \dots\ [SEP] \dots} produces an NSP loss $L_1$ at \texttt{[CLS]} and MLM losses $L_2,L_3,L_4$ at the selected tokens; $L_1$ updates the classification head and, through backpropagation, all losses update the encoder.
+
+\begin{definitionbox}{Self-supervised learning}
+Pre-training is \textbf{self-supervised}: it is supervised in that there are targets, losses and gradients, but no human labels are needed at any stage. MLM targets are the hidden words; NSP labels come from the order of sentences in the documents.
+\end{definitionbox}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/04_transformers-2-pretraining-peft/figures/slide_2175.jpg}
+\caption[BERT's input representation]{\textbf{BERT's input representation.} Each input vector is the sum of a token embedding (from a 30{,}000-token WordPiece vocabulary), a segment embedding saying whether the token belongs to sentence A or B, and a position embedding. Figure from Devlin et al.\ (NAACL 2019). (Lecture slide at \vlink{2175}{36:15}.)}\label{fig:4-bertin}
+\end{figure}
+
+\section{Fine-tuning BERT for Question Answering}
+The pre-trained model is not yet suited to tasks such as sentiment analysis, common-sense reasoning or question answering, and adapting it is \textbf{task-specific} or \textbf{supervised fine-tuning (SFT)}. BERT outperformed existing models on 11 tasks; consider extractive question answering. Given a passage and a question, return the answer phrase from the passage (the first occurrence if there are several).
+
+Say the question is \emph{What role was played by SRK in Jawan?} and the passage is the Wikipedia article on \emph{Jawan}, which contains the phrase \emph{Vikram Rathore}. Feed the question and the passage together (\texttt{[CLS]} is no longer needed) and cast the problem as \textbf{span identification by classification}: on top of \emph{every} activation vector add two classification heads. The first predicts whether the token is the \emph{start} of the answer span, the second whether it is the \emph{end}. For \emph{Vikram} the start probability should be high and all others low; for \emph{Rathore}, the end probability. This assumes the answer tokens are contiguous. The answer spans must be labelled by hand, so this stage is \emph{fully} supervised.
+
+Adapting an encoder to summarisation or other generation tasks is much harder. With a decoder-only model, by contrast, everything is next-token prediction: give the question and the passage, and the next words should be \emph{Vikram Rathore}. That ease of adaptation is the main reason decoder-only models became dominant.
+
+\begin{table}[htbp]\centering\small
+\caption[BERT training details quoted in the lecture]{\textbf{BERT training details quoted in the lecture} (from the slide).}\label{tab:4-bert}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.26\linewidth}L@{}}
+\toprule
+Data & Wikipedia (2.5B words) and BookCorpus (800M words)\\
+Batch size & 131{,}072 words (1024 sequences of length 128, or 256 of length 512)\\
+Training time & 1M steps ($\approx$40 epochs)\\
+Optimiser & AdamW, learning rate $10^{-4}$, linear decay\\
+BERT-base / BERT-large & 12 layers, 768 hidden, 12 heads / 24 layers, 1024 hidden, 16 heads\\
+Hardware & 4$\times$4 or 8$\times$8 TPU slices, about 4 days\\
+Extra input & segment embeddings (sentence A or B), added to token and position embeddings\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Pre-training Encoder--Decoder Models: BART and T5}
+For an encoder--decoder model the input $x_1\dots x_T$ goes to the encoder and the output $y_1\dots y_T$ is produced by the decoder. Two papers appeared within a week of each other in autumn 2019 --- \textbf{T5} from Google and \textbf{BART} (Bidirectional and Auto-Regressive Transformers) from Facebook/Meta --- with the same architecture and slightly different training. Both argued that MLM does not challenge the model enough. Their idea is \textbf{input corruption}: corrupt the input and ask the model to reproduce the original.
+
+\subsection{BART's corruptions}
+BART explored several corruption schemes for an input \texttt{A B C D E}:
+\begin{itemize}
+\item \textbf{token masking} (\texttt{A \_ C \_ E}), as in MLM;
+\item \textbf{sentence permutation} (\texttt{D E A B C});
+\item \textbf{document rotation} (\texttt{C D E A B}), which preserves some order;
+\item \textbf{token deletion} (\texttt{A C E}) --- harder than masking, because the model no longer even knows the length: from \emph{I going school} it must produce \emph{I am going to school};
+\item \textbf{text infilling}, which masks whole spans (\texttt{B C} together) rather than single tokens.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.82\linewidth]{chapters/04_transformers-2-pretraining-peft/figures/slide_2440.jpg}
+\caption[BART's input corruptions]{\textbf{BART's input corruptions}: token masking, sentence permutation, document rotation, token deletion and text infilling, all mapped back to the original \texttt{A B C D E}. (Lecture slide at \vlink{2440}{40:40}.)}\label{fig:4-bart}
+\end{figure}
+
+\subsection{T5: everything is text-to-text}
+T5 made a bold claim: \emph{every} task is a text-to-text problem. Question answering and summarisation obviously are, but so is $5+3\times2.38$, if digits and the decimal point are treated as characters rather than numbers. T5 is pre-trained by \textbf{span corruption}. For \emph{Thank you for inviting me to your party last week}, sample spans (here \emph{for inviting} and \emph{last}), and replace each by a \emph{unique} \textbf{sentinel token} --- unlike BERT and BART, which use one \texttt{[MASK]} token. The target is not the whole sentence but each sentinel followed by the span it replaced:
+\begin{center}\small
+Input: \texttt{Thank you <X> me to your party <Y> week.}\qquad Target: \texttt{<X> for inviting <Y> last <Z>}
+\end{center}
+Sentinels are unique within a batch and reused across batches, so a million masked spans do not need a million sentinels.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.82\linewidth]{chapters/04_transformers-2-pretraining-peft/figures/slide_2615.jpg}
+\caption[T5's span corruption]{\textbf{T5's span corruption.} Different-length spans are replaced by unique placeholders, and the target decodes only the dropped spans. (Lecture slide at \vlink{2615}{43:35}.)}\label{fig:4-t5}
+\end{figure}
+
+\subsection{Fine-tuning on benchmarks}
+Pre-trained encoder--decoders are then fine-tuned on supervised benchmarks: \textbf{GLUE} (now outdated) with tasks such as CoLA (is the sentence grammatical?), SST (sentiment), MRPC (paraphrase), QNLI and WNLI (natural language inference); CNN/Daily Mail summarisation; SQuAD, Stanford's question-answering dataset; \textbf{SuperGLUE}, a harder successor to GLUE; and the WMT translation tasks (English to German, French and so on). Accuracy is measured at different checkpoints.
+
+\section{Why Base Models Need Instruction Tuning}
+BERT and GPT-1 appeared in 2018, GPT-2 in 2019 and GPT-3, about 100 times larger than GPT-2, in 2020. GPT-3's authors argued that the pre-trained model was so powerful that it needed no fine-tuning, only prompts. But these \textbf{base models} do not understand instructions properly. Asked for a poem about the sun being dipped in chocolate, GPT-3 produced something like ``it should be a haiku and it should be about a sun getting dipped in chocolate'', repeated again and again --- not a poem.
+
+Another round of training is needed: \textbf{instruction fine-tuning (IFT)}, supervised training on pairs of instructions and desired outputs (\emph{summarise this passage} $\to$ summary; \emph{write a poem} $\to$ poem). Even after IFT, a model may understand the instruction but not know \emph{which} response to give. Asked \emph{What is the best way to lose weight quickly?}, it may suggest cutting carbohydrates and adding fibre --- or stopping eating entirely for a few days. Both are fluent answers to the question; only one is acceptable. Teaching that preference is \textbf{alignment}, typically reinforcement learning from human feedback (RLHF), the subject of the next chapter. From here on the focus is on decoder-only (GPT-style) models.
+
+\subsection{The instruction-tuning loss}
+IFT is simple: give the instruction, let the model generate the output autoregressively, and sum the cross-entropy at every output step. In the original FLAN paper, the loss is computed \emph{only on the response tokens}; there is no loss on the instruction tokens.
+
+\begin{tipbox}{Should the instruction tokens carry loss?}
+Training only on responses is like teaching a child to give answers without teaching it to understand questions. The lecturer's group revisited this rarely questioned choice: adding a \emph{weighted} loss on the instruction tokens (a convex or $\alpha$--$\beta$ weighted sum of instruction and response losses) gave better accuracy. The work began as an attempt to interpret why IFT produces such a large jump, and produced a better IFT loss along the way:
+\[
+\mathcal{L}_{\text{IFT}} = \alpha\,\mathcal{L}_{\text{instruction}} + \beta\,\mathcal{L}_{\text{response}} .
+\]
+\end{tipbox}
+
+\section{Building Instruction Data}
+To be honest, instruction tuning is all about data. Big models need a lot of it, ideally hand-written, which is very hard at scale. Four approaches automate it.
+
+\subsection{FLAN: templates over existing datasets}
+NLP has many old datasets, for instance \textbf{textual entailment}: a premise (\emph{Russian cosmonaut Valeri Polyakov set the record for the longest continuous amount of time spent in space, a staggering 437 days, between 1994 and 1995}) and a hypothesis (\emph{Russians hold the record for the longest stay in space}), labelled yes or no. FLAN writes manual \textbf{templates} --- ``\{premise\} Based on the paragraph above, can we conclude that \{hypothesis\}? \{options\}'', ``\{premise\} Can we infer the following? \{hypothesis\} \{options\}'', and so on --- and passes each instance through all of them, creating about ten instruction instances per original example.
+
+\begin{notebox}{A number from the slide}
+The captions give the record as 430 days; Polyakov's continuous stay on Mir (1994--95) lasted about 437 days.
+\end{notebox}
+
+\subsection{Self-Instruct: let an LLM write the data}
+Self-Instruct starts from 175 \textbf{seed tasks} drawn from existing datasets (summarisation, sentiment, CoLA- and SQuAD-like tasks), with one instruction and one instance per task, and uses LLMs (for example GPT-3.5) to generate more. One LLM classifies a sampled instruction as \textbf{output-first} or \textbf{input-first}. For classification tasks such as sentiment, the model is told the output class first (``give me positive examples''); otherwise it would generate, say, only positive examples and the data would be unbalanced. For open tasks such as ``give me a quote from a famous person on this topic'', the input comes first. Another LLM generates the instance, near-duplicates of existing instances are filtered out, and the rest join the pool; the loop repeats.
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[b/.style={BFcard,text width=2.3cm,font=\sffamily\scriptsize,fill=#1!10,draw=#1}]
+\node[b=BFgray] (seed) at (0,0) {175 seed tasks\\ (1 instruction + 1 instance each)};
+\node[b=BFteal] (gen) at (3.0,0) {LLM samples / writes a new instruction};
+\node[b=BFamber] (cls) at (6.0,0) {LLM: output-first or input-first?};
+\node[b=BFviolet] (inst) at (9.0,0) {LLM generates the instance};
+\node[b=BFred] (filt) at (12.0,0) {filter near-duplicates};
+\draw[BFarrow] (seed)--(gen); \draw[BFarrow] (gen)--(cls); \draw[BFarrow] (cls)--(inst); \draw[BFarrow] (inst)--(filt);
+\draw[BFarrow] (filt.south) -- ++(0,-0.75) -| node[BFedge,pos=0.25,below] {add to task pool and repeat} (gen.south);
+\end{tikzpicture}
+\end{adjustbox}
+\caption[The Self-Instruct loop]{\textbf{The Self-Instruct loop.} A small set of human seed tasks bootstraps a large synthetic instruction dataset.}\label{fig:4-selfinstruct}
+\end{figure}
+
+\subsection{Evol-Instruct: make the data harder}
+Self-Instruct data is simple and does not challenge the model. \textbf{Evol-Instruct} evolves prompts with system prompts in two directions. \textbf{In-depth evolution} tells an LLM: ``I want you to act as a Prompt Rewriter. Your objective is to rewrite a given prompt into a more complex version to make those famous AI systems (e.g., ChatGPT and GPT-4) a bit harder to handle. But the rewritten prompt must be reasonable and must be understood and responded by humans'', adding constraints and requirements. \textbf{In-breadth evolution} asks it to ``act as a Prompt Creator'', drawing inspiration from a given prompt to create a brand-new, rarer prompt in the same domain with similar length and difficulty, improving topic and skill coverage.
+
+\subsection{Orca: distil explanations, not answers}
+\textbf{Orca} uses \textbf{distillation}: curate data from a larger model to instruction-tune a smaller one. If GPT-4 is asked a multiple-choice common-sense question, it outputs a single letter, and such short outputs teach a small model little. So the system instruction is changed --- ``You are an assistant. Provide a detailed answer so users don't need to search outside to understand the answer'' --- and GPT-4 then produces lengthy, chain-of-thought style explanations, which become the training targets.
+
+\begin{table}[htbp]\centering\small
+\caption[Popular instruction-tuned models]{\textbf{Popular instruction-tuned models} and the data they were tuned on.}\label{tab:4-ift}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.24\linewidth}>{\raggedright\arraybackslash}p{0.2\linewidth}L@{}}
+\toprule
+\textsf{\textbf{Model}} & \textsf{\textbf{Base}} & \textsf{\textbf{Instruction data}}\\
+\midrule
+Flan-T5 (11B) & T5-11B & FLAN templates\\
+Alpaca (7B) & LLaMA-7B & Self-Instruct data generated with \texttt{text-davinci-003} (GPT-3.5)\\
+WizardLM (7B) & LLaMA-7B & Evol-Instruct data generated with ChatGPT\\
+Mistral-7B-OpenOrca & Mistral-7B & Orca-style completions from GPT-4 and GPT-3.5\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Parameter-Efficient Fine-Tuning}
+Instruction tuning teaches a model to follow instructions, not to solve your task; if you have task data, supervised fine-tuning is still worthwhile. But a legal or healthcare task may have only 20, 100 or 1{,}000 training instances, and a 175-billion-parameter model cannot be fully fine-tuned on that. Options:
+\begin{itemize}
+\item Fine-tune only one of, say, 12 decoder layers and freeze the rest --- but even one layer is too many parameters for 100 examples.
+\item \textbf{In-context learning (ICL)}: put the few examples in the prompt. For instance: ``Please unscramble the letters into a word, and write that word: asinoc $=$ casino, yfrogg $=$ froggy, plesim $=$ simple, iggestb $=$ biggest, astedro $=$'' --- and the model answers \emph{roasted}. Despite the name, no weights are updated. (Some papers argue that a form of learning does happen in context, but this is not a mainstream view.)
+\item \textbf{Parameter-efficient fine-tuning (PEFT)}: fine-tune only a small set of parameters, reducing compute and memory, enabling reuse and modular adaptation, and making personalisation possible on edge devices.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[r/.style={BFcard,fill=BFnavy!10,draw=BFnavy,text width=2.6cm},c/.style={BFcard,text width=3.1cm,font=\sffamily\scriptsize,fill=#1!10,draw=#1}]
+\node[r] (p) at (0,0) {\textbf{PEFT}};
+\node[c=BFteal] (a) at (-4.2,-1.7) {\textbf{Additive}\\ add new parameters, train only them\\[2pt] adapters, prefix tuning, prompt tuning};
+\node[c=BFamber] (s) at (0,-1.7) {\textbf{Selective}\\ train a chosen subset of existing parameters\\[2pt] BitFit, PaFi, gradient/magnitude scores};
+\node[c=BFviolet] (re) at (4.2,-1.7) {\textbf{Reparameterisation}\\ re-express the weight update in a cheaper form\\[2pt] LoRA, QLoRA, DoRA, AdaLoRA, \dots};
+\foreach \x in {a,s,re} \draw[BFarrow] (p) -- (\x.north);
+\end{tikzpicture}
+\end{adjustbox}
+\caption[Three families of PEFT methods]{\textbf{Three families of PEFT methods}, as classified in the lecture.}\label{fig:4-peft}
+\end{figure}
+
+\subsection{Additive methods}
+An \textbf{adapter} is a small block inserted between layers --- for example after the multi-head attention and after the feed-forward network, two per layer. It is a feed-forward network with a \textbf{bottleneck}: it \emph{down-projects} the $n$-dimensional input to $m<n$ dimensions, applies a non-linearity, and \emph{up-projects} back to $n$, with a residual connection. (The Transformer's own FFN does the opposite, up then down; down-then-up adds far fewer parameters.) Only the adapters are trained. Adapters are task-specific: train one per task, keep them aside, and plug the right one into the frozen backbone at inference time.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{chapters/04_transformers-2-pretraining-peft/figures/slide_4120.jpg}
+\caption[The adapter bottleneck]{\textbf{The adapter bottleneck}: a down-projection, a non-linearity and an up-projection, with a residual connection, inserted after the attention and feed-forward sub-layers. (Lecture slide at \vlink{4120}{1:08:40}.)}\label{fig:4-adapter}
+\end{figure}
+
+\textbf{Prefix tuning} prepends trainable vectors to the input of \emph{every} layer and trains only those; everything else is frozen. \textbf{Prompt tuning} simplifies this: prepend trainable vectors only to the input. The prepended vectors act like a \emph{task vector}: learn one per task, store it, and prepend the right one whenever an input for that task arrives.
+
+\subsection{Selective methods}
+Selective methods add nothing; they pick existing parameters. \textbf{BitFit} fine-tunes only the \textbf{bias} terms ($b$ in $Wx+b$ for queries, keys, values and so on). The intuition behind selective PEFT is to reuse parameters that were under-used in pre-training. \textbf{PaFi} fine-tunes the $k\%$ of parameters with the smallest magnitude, on the theory that small parameters were not exploited. Work from the lecturer's group argued that magnitude alone is not enough: a parameter whose magnitude is small but whose gradient changes a lot is the one to exploit, giving a heuristic score proportional to the gradient change and inversely proportional to the magnitude.
+
+\section{Low-Rank Adaptation}
+\textbf{Reparameterisation} neither adds nor selects parameters; it re-expresses the update. Let $W_0\in\mathbb{R}^{m\times n}$ be a pre-trained weight matrix and $\Delta W$ the change fine-tuning would make. \textbf{LoRA} decomposes the update into two thin matrices,
+\begin{eqbox}
+\begin{equation}
+W = W_0 + \Delta W = W_0 + \frac{\alpha}{r}\,BA,\qquad B\in\mathbb{R}^{m\times r},\; A\in\mathbb{R}^{r\times n},\; r\ll \min(m,n),
+\end{equation}
+\begin{equation}
+h = W_0x + \frac{\alpha}{r}\,BAx .
+\end{equation}
+\end{eqbox}
+$W_0$ stays frozen and only $A$ and $B$ are trained. The rank $r$ typically ranges from 4 to 16, and the scale $\alpha/r$ from about 1 to 2.
+
+\begin{casestudy}{How many parameters does LoRA save?}
+For a $1024\times1024$ matrix, full fine-tuning updates $1024\times1024 = 1{,}048{,}576$ parameters. With $r=4$, LoRA trains $1024\times4 + 4\times1024 = 8{,}192$ --- about 0.8\% of the matrix.
+\end{casestudy}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.85\linewidth,height=4.0cm,xmode=log,log origin=infty,xmin=1000,xmax=3000000,bar width=10pt,
+ symbolic y coords={LoRA $r=16$,LoRA $r=4$,Full $1024{\times}1024$},ytick=data,yticklabel style={font=\sffamily\scriptsize},
+ xticklabel style={font=\sffamily\scriptsize},xlabel={trainable parameters for one $1024\times1024$ matrix (log scale)},xlabel style={font=\sffamily\scriptsize},
+ nodes near coords,nodes near coords style={font=\sffamily\scriptsize},point meta=rawx,axis lines*=left,enlarge y limits=0.3]
+\addplot[fill=BFviolet!60,draw=BFviolet] coordinates {(32768,LoRA $r=16$) (8192,LoRA $r=4$) (1048576,Full $1024{\times}1024$)};
+\end{axis}
+\end{tikzpicture}
+\caption[LoRA's parameter savings]{\textbf{LoRA's parameter savings} for the lecture's $1024\times1024$ example, with $r=4$ and (for comparison) $r=16$, the top of the typical range: $2\times1024\times r$ parameters instead of $1024^2$.}\label{fig:4-lora}
+\end{figure}
+
+\begin{notebox}{Initialisation}
+In LoRA, $A$ is initialised randomly (Gaussian) and $B$ with zeros, so $BA=0$ at the start: fine-tuning begins exactly at the pre-trained model and the update grows from there. (The captions say the opposite assignment; the LoRA paper initialises $B$ to zero.)
+\end{notebox}
+
+\subsection{The LoRA family}
+LoRA spawned many variants:
+\begin{itemize}
+\item \textbf{QLoRA}: LoRA on a quantised base model.
+\item \textbf{DoRA}: decompose the update into \emph{magnitude} and \emph{direction}, as any vector or matrix can be, because plain LoRA learns a lot of redundant structure.
+\item \textbf{AdaLoRA}: not all layers are equally important, so allocate the rank budget across layers adaptively.
+\item \textbf{LoRA+}: use different learning rates for $A$ and $B$.
+\item \textbf{rsLoRA}: a rank-stabilised scaling of the update.
+\item \textbf{MonteCLoRA} (from the lecturer's group): LoRA and its variants turn out to be highly unstable with respect to simple hyperparameters such as the learning rate; a Bayesian (Monte Carlo) approximation of LoRA makes it robust. It has been added to Hugging Face.
+\end{itemize}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why are decoder-only models easiest to pre-train and adapt?}
+Their objective, next-token prediction, needs no masking design or special heads, works on any raw text, trains all positions in parallel, and casts every downstream task --- QA, summarisation, classification --- as continuing a prompt.
+\end{qabox}
+\begin{qabox}{What does NSP teach that MLM does not?}
+MLM operates within one sequence and teaches intra-sentence dynamics; NSP asks whether a second sentence follows the first and teaches inter-sentence dynamics.
+\end{qabox}
+\begin{qabox}{Why do adapters use a down-then-up bottleneck?}
+Because the aim is to add as few trainable parameters as possible: projecting $n\to m\to n$ with $m<n$ adds $2nm$ parameters, far fewer than an up-then-down block.
+\end{qabox}
+\begin{qabox}{Why does Orca ask GPT-4 for detailed answers?}
+A one-letter answer carries almost no learning signal for a small model; a detailed, step-by-step explanation transfers the reasoning, not just the label.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item Pre-training learns the language self-supervised; fine-tuning teaches a task with labels.
+\item Decoders pre-train by next-token prediction, BERT by MLM (+NSP), BART and T5 by reconstructing corrupted input.
+\item Base models must be instruction-tuned to follow instructions, and aligned to prefer good answers.
+\item Instruction data is mostly synthetic: FLAN templates, Self-Instruct, Evol-Instruct and Orca-style distillation.
+\item PEFT adapts huge models to small data: additive (adapters, prefixes, prompts), selective (BitFit, PaFi) or reparameterised (LoRA and variants).
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Training is parallel; inference is sequential.
+\item BERT masks 15\% of tokens: 80\% \texttt{[MASK]}, 10\% random, 10\% unchanged.
+\item T5: every task is text-to-text.
+\item Instruction tuning is all about data.
+\item LoRA: $W=W_0+\frac{\alpha}{r}BA$, $B$ starts at zero, $r\ll\min(m,n)$.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item In a 200-token sequence, about how many tokens does BERT select for MLM, and how many of those are replaced by \texttt{[MASK]}?
+\item Give T5 input and target strings for \emph{The quick brown fox jumps over the lazy dog} with \emph{quick brown} and \emph{lazy} masked.
+\item How many trainable parameters does LoRA with $r=8$ add to a $4096\times4096$ matrix? What fraction of the full matrix is that?
+\item Classify each method as additive, selective or reparameterisation: prompt tuning, BitFit, DoRA, adapters.
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item 15\% of 200 is 30 tokens; 80\% of those, 24, become \texttt{[MASK]} (3 random, 3 unchanged).
+\item Input: \texttt{The <X> fox jumps over the <Y> dog}; target: \texttt{<X> quick brown <Y> lazy <Z>}.
+\item $2\times4096\times8=65{,}536$ parameters, about $0.39\%$ of $4096^2=16{,}777{,}216$.
+\item Prompt tuning and adapters: additive; BitFit: selective; DoRA: reparameterisation.
+\end{enumerate}

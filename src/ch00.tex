@@ -1,0 +1,124 @@
+\chapter{Can We Trust LLMs? A Map of the Course}\label{ch:0}
+
+\begin{BFoverview}
+A new model arrives almost every month, and each one pushes benchmark accuracy a little higher. This course asks a different question: when a large language model is deployed for a real task in healthcare, law or agriculture, can we trust it? This short opening chapter lays out the map. It introduces the instructors and the eight modules of the course, explains why interpretability is not the same thing as explainability, and sets out what the course assumes you know and what it deliberately leaves out.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item State the central question of the course and how it differs from a course on LLM architectures.
+\item Name the eight modules of the course and the main topics inside each.
+\item Distinguish \emph{explainability} (explaining an output) from \emph{interpretability} (finding the mechanism that produced it).
+\item List the prerequisites, the recommended reading and the research venues the course draws on.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{From Better Accuracy to Trust}
+The course opens at a moment when the frontier of AI moves monthly: new models arrive with better accuracy on yet another leaderboard. A course on LLMs could follow that race and study how architectures evolve. This one does not. Its question is about \textbf{deployment}: once a model is placed inside a workflow that matters --- a healthcare triage assistant, a legal research tool, an agricultural advisory service --- \emph{can we trust it?}
+
+Trust is not one property. A model can be accurate on average and still leak a patient's record, follow a malicious instruction hidden in a web page, favour one group of applicants over another, produce text that cannot be told apart from a human's, sound confident when it is wrong, or invent a citation. Each of these is a separate failure with its own attacks, its own measurements and its own defences, and each gets its own module in this course.
+
+\begin{definitionbox}{Trustworthy LLM}
+A language model whose behaviour in deployment can be relied on along several axes at once: it protects private data, resists adversarial manipulation, treats people fairly, can be attributed and audited, knows and reports the limits of its knowledge, stays faithful to facts, and can be inspected to find out why it behaves as it does.
+\end{definitionbox}
+
+\section{The Instructors and the Eight Modules}
+The course is led by \textbf{Tanmoy Chakraborty}, a faculty member in the Department of Electrical Engineering and the Yardi School of Artificial Intelligence at IIT Delhi, and is taught together with \textbf{Mausam} (IIT Delhi), \textbf{Sourish Dasgupta} (DA-IICT) and three researchers from IBM Research: \textbf{Dinesh Raghu}, \textbf{Gaurav Pandey} and \textbf{Yatin Nandwani}.
+
+The tentative course content has eight modules. The first is a quick refresher; it is \emph{not} the main emphasis of the course. The other seven each take one dimension of trust and study it from the problem, through the attacks or failure modes, to the measurements and the defences. Table~\ref{tab:0-modules} reproduces the plan, and Figure~\ref{fig:0-map} shows how the modules fit together.
+
+\begin{table}[htbp]\centering\small
+\caption[The eight modules of the course]{\textbf{The eight modules of the course.} The tentative course content shown in the trailer, module by module.}\label{tab:0-modules}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.24\linewidth}L@{}}
+\toprule
+\textsf{\textbf{Module}} & \textsf{\textbf{Topics}}\\
+\midrule
+Foundations of LLMs & Transformers and self-attention; pre-training and scaling; instruction fine-tuning; decoding strategies; alignment and preference optimisation\\
+Privacy & Fundamentals; text sanitisation; memorisation; membership inference attacks; prompt and in-context-learning (ICL) leakage; prompt injection attacks; differential privacy; DP-SGD; DP-based text sanitisation\\
+Security & Adversarial attacks; jailbreaking techniques; transferability of adversarial attacks; safety training failures; training data poisoning; alignment faking; indirect prompt injection; memory poisoning in agentic systems; monitoring and verification; automated red teaming\\
+Bias and Fairness & Foundations of fairness; social and algorithmic bias; fairness metrics and benchmarks; bias in pre-training, tokenisation and RLHF; debiasing techniques; limitations of current approaches; policy and governance considerations\\
+Watermarking & Motivation and applications; properties of effective watermarks; formal problem formulation; red--green watermarking; training-time and decoding-time watermarking; threat models and attacks\\
+Hallucination and Factuality & Causes of hallucination; hallucination detection benchmarks; evaluation metrics; decoding-based mitigation; post-hoc verification; self-correction; retrieval-augmented generation\\
+Uncertainty & Confidence estimation; self-knowledge; semantic uncertainty; unsupported-claim detection; claim-level risk estimation; abstention and deferral; risk-controlled generation; evidence grounding; auditability; grounded and governed LLMs\\
+Interpretability & Attention and feature attribution; mechanistic interpretability; probing; logit lens; activation patching; neuron-level analysis; circuits and causal abstraction; the linear representation hypothesis; transcoders and crosscoders\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[mod/.style={BFcard,text width=2.55cm,minimum height=1.05cm}]
+\node[mod,fill=BFgray!12,draw=BFgray] (f) at (0,0) {\textbf{Foundations}\\[-1pt]{\scriptsize LMs, Transformers}};
+\node[mod,fill=BFteal!12,draw=BFteal] (p) at (-4.2,-2.1) {\textbf{Privacy}\\[-1pt]{\scriptsize what leaks}};
+\node[mod,fill=BFred!12,draw=BFred] (s) at (-1.4,-2.1) {\textbf{Security}\\[-1pt]{\scriptsize who attacks}};
+\node[mod,fill=BFamber!12,draw=BFamber] (b) at (1.4,-2.1) {\textbf{Bias \& Fairness}\\[-1pt]{\scriptsize who is harmed}};
+\node[mod,fill=BFblue!12,draw=BFblue] (w) at (4.2,-2.1) {\textbf{Watermarking}\\[-1pt]{\scriptsize who wrote it}};
+\node[mod,fill=BFgreen!12,draw=BFgreen] (h) at (-2.8,-4.2) {\textbf{Hallucination}\\[-1pt]{\scriptsize is it true}};
+\node[mod,fill=BFviolet!12,draw=BFviolet] (u) at (0,-4.2) {\textbf{Uncertainty}\\[-1pt]{\scriptsize does it know}};
+\node[mod,fill=BFnavy!12,draw=BFnavy] (i) at (2.8,-4.2) {\textbf{Interpretability}\\[-1pt]{\scriptsize why did it}};
+\foreach \x in {p,s,b,w} \draw[BFarrow] (f.south) -- (\x.north);
+\draw[BFarrow] (s.south) -- (h.north); \draw[BFarrow] (b.south) -- (u.north); \draw[BFarrow] (w.south) -- (i.north);
+\node[font=\sffamily\scriptsize,text=BFgray,align=center] at (0,-5.35) {Interpretability closes the loop: once we know which components cause a failure,\\ we can go back and ``tighten the screws'' on the model.};
+\end{tikzpicture}
+\end{adjustbox}
+\caption[The course as a map of trust questions]{\textbf{The course as a map of trust questions.} A short foundations module feeds seven modules, each asking one question about a deployed model.}\label{fig:0-map}
+\end{figure}
+
+\begin{tipbox}{A security course as much as an NLP course}
+Several modules --- privacy, security, watermarking --- draw on the computer-security literature as much as on natural language processing. The threat-model vocabulary of security research (who is the adversary, what can they access, what counts as a successful attack) recurs throughout the book.
+\end{tipbox}
+
+\section{Interpretability Is Not Explainability}
+The trailer closes its tour of the modules on interpretability, the lead instructor's favourite, and draws a distinction that the rest of the book relies on.
+
+\begin{definitionbox}{Explainability versus interpretability}
+\textbf{Explainability} tries to explain the \emph{output} a model produced --- for example, which input words most influenced a classification. \textbf{Interpretability} asks \emph{why} the model produced that output: which internal components, which \emph{circuits}, are responsible for the behaviour.
+\end{definitionbox}
+
+The distinction matters because interpretability is actionable. If you can find, say, the layers responsible for unsafe behaviour or the components that drive privacy leakage, you can go back into the model and fix them, instead of patching the symptoms at the output. The interpretability module covers mechanistic interpretability, the logit lens, neuron-level analysis, circuits and causal abstraction, the linear representation hypothesis, transcoders and crosscoders.
+
+\begin{lessonbox}{Why the course ends on interpretability}
+Every other module describes a failure from the outside: a leak, a jailbreak, a biased score, an unsupported claim. Interpretability is the tool that lets us look for the cause inside the network, so it naturally comes last and ties the others together.
+\end{lessonbox}
+
+\section{Prerequisites, Scope and Resources}
+\subsection{What you need}
+There is no hard prerequisite beyond genuine excitement about language and a willingness to learn something new. Officially, the course expects:
+\begin{itemize}
+\item \textbf{Mandatory:} data structures and algorithms, machine learning, and Python programming.
+\item \textbf{Desirable:} a course in NLP, a course in deep learning, and an introductory course on LLMs.
+\end{itemize}
+
+\subsection{What the course does not cover}
+The course does not teach the details of NLP, machine learning or deep learning, and it does not cover advances in LLM \emph{design} --- architectural progress is the subject of the instructors' separate introductory LLM course. Privacy and security are of course advances in LLMs, but they are not tied to architecture. The course also does not teach coding practice.
+
+\subsection{Reading and venues}
+There is no textbook for the course. For readers who need the basics, the lecture slides recommend optional foundational references: \emph{Speech and Language Processing} (Jurafsky and Martin), \emph{Foundations of Statistical Natural Language Processing} (Manning and Sch\"utze), \emph{Natural Language Processing} (Eisenstein) and \emph{A Primer on Neural Network Models for Natural Language Processing} (Goldberg). Most of the material, however, comes from research papers published in the last two years, in two communities:
+
+\begin{table}[htbp]\centering\small
+\caption[Where the course's research comes from]{\textbf{Where the course's research comes from.} Venues named in the trailer and on the reference slide.}\label{tab:0-venues}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.3\linewidth}L@{}}
+\toprule
+\textsf{\textbf{Community}} & \textsf{\textbf{Venues}}\\
+\midrule
+NLP and AI & ACL, EMNLP, NAACL; AAAI, IJCAI; ICML, NeurIPS, ICLR\\
+Security & ACM CCS, IEEE S\&P, USENIX Security, NDSS\\
+Journals & Computational Linguistics, TACL, JMLR, TMLR, IEEE TIFS, IEEE TDSC\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Get your hands dirty}
+The practical advice is to make Hugging Face your friend and to experiment with small open models --- GPT-2 and other models under about 7~billion parameters run on modest hardware. In the lead instructor's words, never believe a hypothesis until you have experienced it or verified it experimentally. The first run of the course on NPTEL was announced for January~2027.
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item The question is not ``how accurate is the model?'' but ``can it be trusted in deployment?''
+\item Trust has many axes: privacy, security, fairness, attribution, uncertainty, factuality, interpretability.
+\item Explainability explains an output; interpretability finds the mechanism behind it.
+\item Read papers from both NLP and security venues; most of the material is under two years old.
+\item Verify every claim yourself on a small open model.
+\end{itemize}
+\end{goldenrules}

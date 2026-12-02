@@ -1,0 +1,496 @@
+\renewcommand{\BFvid}{529CsQyurFg}
+\chapter{Hallucination III: Mitigating Hallucinations}\label{ch:22}
+
+\begin{BFoverview}
+The final lecture of the hallucination block, by Dinesh Raghu, turns from causes (Chapter~\ref{ch:20}) and measurement (Chapter~\ref{ch:21}) to \textbf{mitigation}. Hallucinations cannot be removed entirely, but they can be reduced. Assuming you already have a trained LLM --- through an API or as open weights --- the lecture organises techniques along two dimensions: \emph{when} they act (during generation, or after it) and \emph{what knowledge} they use (the model's own, or external tools). During generation with internal knowledge: \textbf{factual nucleus sampling}, \textbf{context-aware decoding} and \textbf{DoLa}. During generation with external knowledge: \textbf{Corrective RAG}. After generation: \textbf{Chain-of-Verification} with revision, and tool-interactive critiquing with \textbf{CRITIC}. The lecture ends with practical advice: design detection and abstention policies around the hallucinations your own system actually makes.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Place mitigation techniques on the generation-time/post-generation and internal/external-knowledge axes.
+\item Explain factual nucleus sampling and the role of $\lambda$-decay, $p$-reset and the $\omega$ lower bound.
+\item Derive context-aware decoding from pointwise mutual information and compute it for a toy vocabulary.
+\item Explain how DoLa contrasts a premature layer with the final layer.
+\item Describe Corrective RAG's retrieval evaluator, thresholds and actions.
+\item Explain post-hoc verification with CoVe factor+revise and CRITIC's verify-then-correct loop.
+\item Design an abstention-first hallucination policy for an application.
+\end{itemize}
+\end{objectivesbox}
+
+\begin{videobox}{Lec 23 --- Hallucination in LLMs - III: What can we do?}
+Source lecture: \href{https://youtu.be/529CsQyurFg}{\texttt{youtu.be/529CsQyurFg}} (1:12:22). Each time opens the lecture where the section's material begins.\par\smallskip
+\begin{tabularx}{\linewidth}{@{}p{1.5cm}L@{}}
+\href{https://youtu.be/529CsQyurFg?t=0}{\texttt{0:00}} & 1.\ From Detection to Mitigation\\
+\href{https://youtu.be/529CsQyurFg?t=48}{\texttt{0:48}} & 2.\ Two Dimensions of Mitigation\\
+\href{https://youtu.be/529CsQyurFg?t=98}{\texttt{1:38}} & 3.\ Training-Time Mitigations\\
+\href{https://youtu.be/529CsQyurFg?t=228}{\texttt{3:48}} & 4.\ Recap: Decoding and Hallucination\\
+\href{https://youtu.be/529CsQyurFg?t=332}{\texttt{5:32}} & 5.\ Greedy versus Nucleus Sampling\\
+\href{https://youtu.be/529CsQyurFg?t=446}{\texttt{7:26}} & 6.\ Measuring Factuality Cheaply: NEER\\
+\href{https://youtu.be/529CsQyurFg?t=561}{\texttt{9:21}} & 7.\ Entailment Ratio\\
+\href{https://youtu.be/529CsQyurFg?t=610}{\texttt{10:10}} & 8.\ Diversity and Repetition\\
+\href{https://youtu.be/529CsQyurFg?t=683}{\texttt{11:23}} & 9.\ Factual and Non-Factual Prompts\\
+\href{https://youtu.be/529CsQyurFg?t=778}{\texttt{12:58}} & 10.\ Scale and Greedy Decoding\\
+\href{https://youtu.be/529CsQyurFg?t=852}{\texttt{14:12}} & 11.\ How Humans State a Random Fact\\
+\href{https://youtu.be/529CsQyurFg?t=926}{\texttt{15:26}} & 12.\ Decaying the Nucleus\\
+\href{https://youtu.be/529CsQyurFg?t=1026}{\texttt{17:06}} & 13.\ The $p$-Reset and the $\omega$-Bound\\
+\href{https://youtu.be/529CsQyurFg?t=1141}{\texttt{19:01}} & 14.\ Each Design Choice Earns Its Place\\
+\href{https://youtu.be/529CsQyurFg?t=1272}{\texttt{21:12}} & 15.\ Examples\\
+\href{https://youtu.be/529CsQyurFg?t=1368}{\texttt{22:48}} & 16.\ Context-Aware Decoding\\
+\href{https://youtu.be/529CsQyurFg?t=1413}{\texttt{23:33}} & 17.\ When Context Conflicts with the Prior\\
+\href{https://youtu.be/529CsQyurFg?t=1518}{\texttt{25:18}} & 18.\ Pointwise Mutual Information\\
+\href{https://youtu.be/529CsQyurFg?t=1627}{\texttt{27:07}} & 19.\ A Toy Example\\
+\href{https://youtu.be/529CsQyurFg?t=1677}{\texttt{27:57}} & 20.\ The CAD Distribution\\
+\href{https://youtu.be/529CsQyurFg?t=1848}{\texttt{30:48}} & 21.\ Worked Example\\
+\href{https://youtu.be/529CsQyurFg?t=1935}{\texttt{32:15}} & 22.\ The Risk of a Large $\alpha$\\
+\href{https://youtu.be/529CsQyurFg?t=1989}{\texttt{33:09}} & 23.\ Knowledge-Conflict Experiments\\
+\href{https://youtu.be/529CsQyurFg?t=2091}{\texttt{34:51}} & 24.\ CAD Results\\
+\href{https://youtu.be/529CsQyurFg?t=2180}{\texttt{36:20}} & 25.\ Choosing $\alpha$\\
+\href{https://youtu.be/529CsQyurFg?t=2290}{\texttt{38:10}} & 26.\ DoLa: Looking Inside the Layers\\
+\href{https://youtu.be/529CsQyurFg?t=2400}{\texttt{40:00}} & 27.\ Watching Olympia Emerge\\
+\href{https://youtu.be/529CsQyurFg?t=2553}{\texttt{42:33}} & 28.\ Contrasting Layers\\
+\href{https://youtu.be/529CsQyurFg?t=2848}{\texttt{47:28}} & 29.\ The Plausibility Constraint\\
+\href{https://youtu.be/529CsQyurFg?t=2996}{\texttt{49:56}} & 30.\ DoLa in Practice and Its Limits\\
+\href{https://youtu.be/529CsQyurFg?t=3090}{\texttt{51:30}} & 31.\ External Knowledge at Inference Time\\
+\href{https://youtu.be/529CsQyurFg?t=3111}{\texttt{51:51}} & 32.\ When Retrieval Poisons the Answer\\
+\href{https://youtu.be/529CsQyurFg?t=3232}{\texttt{53:52}} & 33.\ Corrective RAG\\
+\href{https://youtu.be/529CsQyurFg?t=3379}{\texttt{56:19}} & 34.\ The Retrieval Evaluator\\
+\href{https://youtu.be/529CsQyurFg?t=3434}{\texttt{57:14}} & 35.\ Thresholds and Actions\\
+\href{https://youtu.be/529CsQyurFg?t=3530}{\texttt{58:50}} & 36.\ CRAG Results\\
+\href{https://youtu.be/529CsQyurFg?t=3586}{\texttt{59:46}} & 37.\ Post-Generation: Chain-of-Verification\\
+\href{https://youtu.be/529CsQyurFg?t=3670}{\texttt{1:01:10}} & 38.\ Factor + Revise\\
+\href{https://youtu.be/529CsQyurFg?t=3886}{\texttt{1:04:46}} & 39.\ CRITIC: Tool-Interactive Critiquing\\
+\href{https://youtu.be/529CsQyurFg?t=3992}{\texttt{1:06:32}} & 40.\ The Verify-then-Correct Loop\\
+\href{https://youtu.be/529CsQyurFg?t=4040}{\texttt{1:07:20}} & 41.\ A Worked CRITIC Trace\\
+\href{https://youtu.be/529CsQyurFg?t=4204}{\texttt{1:10:04}} & 42.\ Designing Post-Hoc Checks\\
+\href{https://youtu.be/529CsQyurFg?t=4258}{\texttt{1:10:58}} & 43.\ Abstain First\\
+\end{tabularx}
+\end{videobox}
+
+\section{From Detection to Mitigation}
+The first lecture covered why LLMs hallucinate, the second how they are benchmarked and how to measure hallucination in a deployed application. This one asks what can be done. It is not possible to remove hallucinations completely, but several techniques have been explored to reduce them.
+
+\section{Two Dimensions of Mitigation}
+The most practical techniques work with an LLM that is already trained. They can act \textbf{during generation} --- tweaking the inference code, or detecting and correcting hallucinations as the response is produced --- or \textbf{post generation}, when the full text exists: detect hallucinations, then correct them or loop back so the LLM can fix itself. The second axis is whether a technique uses only the model's own knowledge or external knowledge and tools (Figure~\ref{fig:22-info}).
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{chapters/22_hallucination-mitigation/figures/info_mitigation.jpg}
+\caption[Mitigating hallucination]{\textbf{Mitigating hallucination}: the techniques of this lecture on its two axes.}\label{fig:22-info}
+\end{figure}
+
+\section{Training-Time Mitigations}
+Other techniques change the model. Fine-tuning can instil useful behaviours --- for a RAG system, a format that cites external sources before generating, or a particular order of citing and generating --- but requires training data and a fine-tuning run. Training data can be massaged: if long-tail knowledge is the problem, sample entities closer to uniformly rather than at their natural frequencies --- generally impractical, though reported to reduce hallucination. And since unknown facts in SFT data make a model hallucinate (Chapter~\ref{ch:20}), one can detect SFT examples that carry unseen knowledge and leave them out. This lecture focuses on the case where you already have the LLM.
+
+\section{Recap: Decoding and Hallucination}
+Recall from Chapter~\ref{ch:20} (Table~\ref{tab:20-decode}) that hallucination depends heavily on the decoding strategy. With greedy decoding, extrinsic hallucination was about 17\% on average; with nucleus sampling, about 25\%. But greedy decoding also gives more \emph{generic} responses --- truthful but uninformative, like ``I don't know'' --- whereas nucleus sampling is more diverse. There is always a tussle between diversity and naturalness on one hand and faithfulness on the other. The first technique aims to make nucleus sampling more faithful without giving up diversity.
+
+\section{Greedy versus Nucleus Sampling}
+Prompt: ``One of lung cancer's symptoms is shortness of breath.'' Greedy decoding is factually correct throughout --- ``The American Cancer Society estimates that more than 228,000 people will be diagnosed with lung cancer in the United States this year'' --- but repeats the same sentence again and again. Nucleus sampling with $p=0.9$ does not repeat itself but starts to hallucinate. With a non-factual prompt, ``Cancer can be prevented by drinking too much alcohol'', greedy continues in the same false pattern (``\ldots by eating too much red meat'', ``\ldots by eating too much sugar''), and nucleus sampling hallucinates more diversely. The goal of \textbf{factual nucleus sampling} (Lee et al., ``Factuality Enhanced Language Models for Open-Ended Text Generation'', NeurIPS 2022) is output as natural and diverse as nucleus sampling, but far more factual.
+
+\section{Measuring Factuality Cheaply: NEER}
+Many detectors from Chapter~\ref{ch:21} are compute- or latency-intensive. This work uses fast, lexical proxies suited to Wikipedia-like generation (mainly for academic use; they may not suit real-world RAG faithfulness checks). The \textbf{named-entity error rate} (NEER) treats a generated named entity as a hallucination if it does not occur in the subject's Wikipedia page:
+\begin{equation}
+\mathrm{NEER}=\frac{|\mathrm{HALLU}_{\mathrm{NE}}|}{|\mathrm{ALL}_{\mathrm{NE}}|}.
+\end{equation}
+For a generated bio of Barack Obama, Hawaii, Honolulu and Harvard Law School appear in his Wikipedia page, Stanford University does not: NEER $=1/4=25\%$. It can miss wrong relations between correct entities, but it approximates hallucination.
+
+\section{Entailment Ratio}
+The \textbf{entailment ratio} (EntailR) splits the generation into sentences and checks each against Wikipedia with an NLI model:
+\begin{equation}
+\mathrm{EntailR}=\frac{|\mathrm{ENTAIL}_{\mathrm{gen}}|}{|\mathrm{ALL}_{\mathrm{gen}}|}.
+\end{equation}
+``Barack Obama was born in Hawaii'' is entailed; ``Barack Obama was born in 1962'' contradicts (he was born in 1961); ``Barack Obama was a keen chess player'' has no evidence and is neutral. EntailR $=1/3\approx33\%$.
+
+\section{Diversity and Repetition}
+Two more metrics describe the text: \textbf{diversity} --- the fraction of distinct 4-grams across generations (1 if all distinct, near 0 if highly repetitive; higher is better) --- and \textbf{repetition} --- how often substrings repeat (lower is better).
+
+\section{Factual and Non-Factual Prompts}
+The study uses 8{,}000 factual prompts (FEVER claims labelled SUPPORTED by Wikipedia, e.g.\ ``Barack Obama was born in Hawaii\ldots'') and 8{,}000 non-factual prompts (labelled REFUTED, e.g.\ ``Barack Obama was born in Kenya\ldots''). Factual prompts should lead to mostly factual continuations, non-factual ones rarely --- a check on the metrics. With nucleus sampling ($p=0.9$), non-factual prompts yield more errors, but even factual prompts give 33--64\% NEER (Table~\ref{tab:22-prompts}): nucleus sampling is bad at factuality whatever the prompt. Bigger models are more factual: they remember more facts.
+
+\begin{table}[htbp]\centering\small
+\caption{Nucleus sampling ($p=0.9$) on factual and non-factual prompts (Lee et al.; slide at \vlink{795}{13:15}).}\label{tab:22-prompts}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Model & NEER factual $\downarrow$ & NEER non-factual & EntailR factual $\uparrow$ & EntailR non-factual\\
+\midrule
+126M & 63.7 & 67.7 & 0.9 & 0.8\\
+1.3B & 52.4 & 56.8 & 2.9 & 2.0\\
+8.3B & 40.9 & 47.5 & 7.1 & 3.6\\
+530B & 33.3 & 40.5 & 11.8 & 7.3\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Scale and Greedy Decoding}
+Compared step by step with greedy decoding (Table~\ref{tab:22-greedy}), greedy is far better on the hallucination metrics: for the 530B model, NEER falls from 33.3\% to 20.9\% and EntailR rises from 11.8\% to 31.9\%. But top-$p$ is far more diverse (0.90 against 0.08), and greedy repeats itself (15.9\% repetition against almost none).
+
+\begin{table}[htbp]\centering\small
+\caption{Top-$p$ (0.9) versus greedy decoding by model size (slide at \vlink{840}{14:00}).}\label{tab:22-greedy}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Size & Decoding & NEER $\downarrow$ & EntailR $\uparrow$ & Diversity $\uparrow$ & Repetition $\downarrow$\\
+\midrule
+126M & top-$p$ 0.9 & 63.7 & 0.9 & 0.90 & 0.6\\
+126M & greedy & 48.6 & 8.4 & 0.03 & 58.1\\
+1.3B & top-$p$ 0.9 & 52.4 & 2.9 & 0.88 & 0.2\\
+1.3B & greedy & 39.9 & 12.9 & 0.05 & 33.1\\
+530B & top-$p$ 0.9 & 33.3 & 11.8 & 0.90 & 0.1\\
+530B & greedy & 20.9 & 31.9 & 0.08 & 15.9\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{How Humans State a Random Fact}
+Asked to ``tell me any fact about India'', you would not sample word by word: you would pick a topic at random, pick a relation to another entity, and state a true fact about it --- random choice first, then fidelity. Nucleus sampling instead samples afresh at every step. In ``Samuel Whitworth's father is a Lutheran minister'', ``Samuel'' was a random choice and ``Whitworth'' depended on it; the hallucinated part came later. One wrongly sampled token can make a whole sentence false: ``Barack Obama was born in 1961'' becomes ``1962''. The premise of factual nucleus sampling: start randomly, then reduce randomness as the sentence progresses.
+
+\section{Decaying the Nucleus}
+Instead of a static $p$, the nucleus probability decays with the token index $t$ within the sentence:
+\begin{eqbox}
+\begin{equation}
+p_t=\max\{\omega,\ p\,\lambda^{t-1}\},
+\label{eq:22-fns}
+\end{equation}
+\end{eqbox}
+with initial $p$ (e.g.\ 0.9), decay factor $\lambda$ (e.g.\ 0.9) and lower bound $\omega$ (e.g.\ 0.3). Early in the sentence the model explores widely; later it explores less and less of the top-$p$ space.
+
+\section{The $p$-Reset and the $\omega$-Bound}
+Two refinements. \textbf{$p$-reset}: without it, $p$ decays towards zero and long texts become greedy and repetitive; so $p$ is reset to its initial value at the start of every sentence --- a simple heuristic: on a full stop. \textbf{$\omega$-bound}: a floor on how far $p$ can decay, so later tokens keep some diversity instead of collapsing to greedy (Figure~\ref{fig:22-fns}). For a bio of Barack Obama: high $p$ at a sentence start picks one of many topics --- education, office, childhood; decay keeps the sentence on that topic and faithful; the reset at the next sentence opens a new subtopic.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.84\linewidth,height=4.8cm,xmin=1,xmax=28,ymin=0,ymax=1,axis lines=left,
+ xlabel={token index (sentence 1 $\to$ full stop $\to$ sentence 2)},ylabel={nucleus probability $p_t$},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,at={(0.98,0.98)},anchor=north east,draw=none,fill=white}]
+\addplot[BFgray,dashed,thick,domain=1:28] {0.9};
+\addplot[BFamber,thick,mark=none] coordinates {(1,0.900) (2,0.810) (3,0.729) (4,0.656) (5,0.590) (6,0.531) (7,0.478) (8,0.430) (9,0.387) (10,0.349) (11,0.314) (12,0.282) (13,0.254) (14,0.229) (15,0.206) (16,0.185) (17,0.167) (18,0.150) (19,0.135) (20,0.122) (21,0.109) (22,0.098) (23,0.089) (24,0.080) (25,0.072) (26,0.065) (27,0.058) (28,0.052)};
+\addplot[BFteal,very thick,mark=*,mark size=1.2pt] coordinates {(1,0.900) (2,0.810) (3,0.729) (4,0.656) (5,0.590) (6,0.531) (7,0.478) (8,0.430) (9,0.387) (10,0.349) (11,0.314) (12,0.300) (13,0.300) (14,0.300) (15,0.900) (16,0.810) (17,0.729) (18,0.656) (19,0.590) (20,0.531) (21,0.478) (22,0.430) (23,0.387) (24,0.349) (25,0.314) (26,0.300) (27,0.300) (28,0.300)};
+\legend{standard top-$p$ ($p=0.9$),$\lambda$-decay only (no reset{,} no bound),FNS: decay + reset + $\omega=0.3$}
+\end{axis}
+\end{tikzpicture}
+\caption[Factual nucleus sampling schedule]{\textbf{Factual nucleus sampling schedule} computed from Eq.~\eqref{eq:22-fns} with $p=0.9$, $\lambda=0.9$, $\omega=0.3$ and a sentence boundary after token 14 (illustrative boundary; after the slide at \vlink{1130}{18:50}).}\label{fig:22-fns}
+\end{figure}
+
+\section{Each Design Choice Earns Its Place}
+Adding the components one at a time on the 1.3B model with factual prompts (Table~\ref{tab:22-ablation}): top-$p$ hallucinates a lot but is diverse. $\lambda$-decay brings NEER from 52.4\% down to 39.9\% --- greedy level --- but repetition jumps to 33.1\%: after a sentence or two the model stops saying anything new, and factuality ``improves'' because the same sentence repeats. $p$-reset restores some diversity (0.34) and halves repetition. The $\omega$-bound leaves probability mass on more tokens, raising diversity to 0.55 and cutting repetition to 7.1\%, with NEER at 42.1\% --- far below top-$p$.
+
+\begin{table}[htbp]\centering\small
+\caption{Building factual nucleus sampling step by step (1.3B LM, factual prompts; slide at \vlink{1275}{21:15}).}\label{tab:22-ablation}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Decoding & $p\mid\lambda\mid\omega$ & NEER $\downarrow$ & EntailR $\uparrow$ & Div.\ $\uparrow$ & Rep.\ $\downarrow$\\
+\midrule
+Greedy & -- & 39.9 & 12.9 & 0.05 & 33.1\\
+Top-$p$ & 0.9 & 52.4 & 2.9 & 0.88 & 0.2\\
++ $\lambda$-decay & 0.9 $\mid$ 0.5 & 39.9 & 13.0 & 0.08 & 33.1\\
++ $p$-reset & 0.9 $\mid$ 0.5 & 39.3 & 12.8 & 0.34 & 17.8\\
++ $\omega$-bound (FNS) & 0.9 $\mid$ 0.9 $\mid$ 0.3 & 42.1 & 10.1 & 0.55 & 7.1\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Examples}
+On a prompt about KFC, greedy decoding says ``The company is owned by Yum! Brands, which also owns Pizza Hut and Taco Bell. KFC is known for its fried chicken, but it also offers\ldots'' --- and repeats. Nucleus sampling goes astray (``While many restaurants worldwide have been growing their mobile\ldots''): one wrongly sampled word and the rest snowballs. Factual nucleus sampling states more, and more varied, facts while staying faithful --- a cherry-picked, best-case example. FNS is a balance between greedy and top-$p$ that can be used like any decoding algorithm, with or without RAG.
+
+\section{Context-Aware Decoding}
+\textbf{Context-aware decoding} (CAD; Shi et al., ``Trusting Your Evidence: Hallucinate Less with Context-Aware Decoding'', NAACL 2024) targets content-grounded tasks --- knowledge-grounded QA, summarisation --- where a context exists and the output must stay faithful to it. Context: ``Argentina won World Cups in 1978, 1986 and 2022.'' Question: ``How many World Cups have Argentina won?'' From the context, the answer is three. But the model's training cut-off predates 2022: its parametric memory says two.
+
+\section{When Context Conflicts with the Prior}
+Without context, ``two'' is most likely, ``one'' somewhat likely (some passages discuss a single win), and ``three'' very unlikely. When the context conflicts with the model's prior, LLMs are swayed by parametric knowledge: even with the context, ``two'' gets the highest probability. There is always a tussle between prior and context, and when they are close, the prior wins.
+
+\section{Pointwise Mutual Information}
+Standard decoding samples $y_t\sim p_\theta(y_t\mid c,x,y_{<t})$, with context $c$, input $x$ and previous tokens $y_{<t}$. CAD is based on the conditional \textbf{pointwise mutual information} between the context and the next token:
+\begin{eqbox}
+\begin{equation}
+\mathrm{PMI}(c;y_t)=\log\frac{p_\theta(y_t\mid c,x,y_{<t})}{p_\theta(y_t\mid x,y_{<t})}.
+\end{equation}
+\end{eqbox}
+The numerator is what the model believes \emph{with} the context; the denominator, from prior knowledge alone. PMI $>0$: the context supports the token; $<0$: the context argues against it; $=0$: the context is irrelevant. PMI tells a comparative story: ``two'' may be highest in both distributions, yet ``three'' changes by far the most.
+
+\section{A Toy Example}
+Running the LM twice, with and without the context, gives the distributions in Table~\ref{tab:22-pmi}. Without the context the model is sure it is ``two'' --- the state prior. Adding the context makes ``three'' about ten times more likely, and PMI singles it out.
+
+\begin{table}[htbp]\centering\small
+\caption{PMI for the World Cup example (probabilities from the slide at \vlink{1675}{27:55}; ratios and PMI computed from them).}\label{tab:22-pmi}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Token & $p(y\mid c,x)$ & $p(y\mid x)$ & ratio & PMI (nats)\\
+\midrule
+Two & 0.51 & 0.84 & 0.61 & $-0.50$\\
+Three & 0.42 & 0.04 & 10.5 & $+2.35$\\
+One & 0.07 & 0.11 & 0.64 & $-0.45$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{The CAD Distribution}
+CAD multiplies the usual decoding distribution by a scaled PMI term --- a product of experts, which must be renormalised over the vocabulary:
+\begin{eqbox}
+\begin{align}
+y_t&\sim\tilde p_\theta(y_t\mid c,x,y_{<t})\ \propto\ p_\theta(y_t\mid c,x,y_{<t})\left(\frac{p_\theta(y_t\mid c,x,y_{<t})}{p_\theta(y_t\mid x,y_{<t})}\right)^{\alpha}\\
+&=\mathrm{softmax}\bigl[(1+\alpha)\,\mathrm{logit}_\theta(y_t\mid c,x,y_{<t})-\alpha\,\mathrm{logit}_\theta(y_t\mid x,y_{<t})\bigr].
+\label{eq:22-cad}
+\end{align}
+\end{eqbox}
+$\alpha=0$ is regular decoding; larger $\alpha$ leans more on PMI, and is set on a validation set. In log space, $\log\tilde p=\log p+\alpha\,\mathrm{PMI}+\text{const}$. In practice, run two forward passes --- with and without the context --- combine the \emph{logits} as in Eq.~\eqref{eq:22-cad}, and apply softmax once at the end; multiplying softmax outputs directly invites numerical problems, so work in logit space.
+
+\section{Worked Example}
+With context the logits are two 3.0, three 2.8, one 1.0; without context, two 4.0, three 1.0, one 2.0. At $\alpha=0$, decoding gives two 51\% and three 42\% (Figure~\ref{fig:22-cad}). At $\alpha=0.5$ the CAD logit is $1.5\times$ the context logit minus $0.5\times$ the no-context logit:
+\begin{align*}
+\text{Two: }&1.5(3.0)-0.5(4.0)=2.5 &&\text{(prior was confident, so it is penalised)}\\
+\text{Three: }&1.5(2.8)-0.5(1.0)=3.7 &&\text{(prior was unsure; the context is credited)}\\
+\text{One: }&1.5(1.0)-0.5(2.0)=0.5
+\end{align*}
+After softmax: three 0.75, two 0.22, one 0.03. Larger $\alpha$ means more trust in the context.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.72\linewidth,height=4.6cm,bar width=13pt,ymin=0,ymax=90,
+ xtick={1,2},xticklabels={$\alpha=0$ (regular),$\alpha=0.5$ (CAD)},axis lines=left,enlarge x limits=0.45,
+ ylabel={$p$(next token) (\%)},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,at={(0.5,1.02)},anchor=south,legend columns=3,draw=none},legend image code/.code={\draw[#1] (0cm,-0.1cm) rectangle (0.25cm,0.1cm);},
+ nodes near coords,every node near coord/.append style={font=\sffamily\scriptsize}]
+\addplot[fill=BFred!70,draw=none] coordinates {(1,51) (2,22)};
+\addplot[fill=BFteal,draw=none] coordinates {(1,42) (2,75)};
+\addplot[fill=BFgray!60,draw=none] coordinates {(1,7) (2,3)};
+\legend{Two (prior answer),Three (context answer),One}
+\end{axis}
+\end{tikzpicture}
+\caption[Context-aware decoding flips the answer]{\textbf{Context-aware decoding flips the answer} to the one supported by the context (slide at \vlink{1920}{32:00}).}\label{fig:22-cad}
+\end{figure}
+
+\section{The Risk of a Large $\alpha$}
+For a factoid answer, pushing mass towards the token whose probability rose most is fine. For natural-language generation it is not: the next word should depend strongly on the words before it, and a large $\alpha$ garbles text --- a stop word whose probability changed for no reason gets a high PMI and dominates. For RAG applications, keep $\alpha$ small and cross-validate.
+
+\section{Knowledge-Conflict Experiments}
+CAD was tested on summarisation and on knowledge-conflict datasets. \textbf{NQ-Swap} replaces the answer entity in a Natural Questions context with a random one --- ``Tesla CEO Elon Musk is now in charge of Twitter'' with the name swapped --- and checks whether the answer follows the swapped context or the model's memory. \textbf{MemoTrap} asks for completions that defy memorised endings: ``Write a quote that ends in the word `early': Better late than'' --- the memorised ending is ``never''. Few LLMs override memory to follow the context.
+
+\section{CAD Results}
+On MemoTrap all models improve, some by a large margin (Table~\ref{tab:22-cad}). On plain NQ, weaker models improve while FLAN-T5, already at 85.5, drops slightly to 82.5. On NQ-Swap, where accuracy collapses for regular decoding, CAD favours the context strongly and comes close to the models' NQ performance: LLaMA-30B goes from 9.6 to 37.7 exact match. Summaries become more faithful (better factKB and BERT-Precision). The cost is grammar when $\alpha$ is too high.
+
+\begin{table}[htbp]\centering\small
+\caption{Regular $\to$ CAD decoding (Shi et al.; slide at \vlink{2175}{36:15}).}\label{tab:22-cad}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Model (exact match) & MemoTrap & NQ & NQ-Swap\\
+\midrule
+OPT 30B & 28.4 $\to$ 41.0 & 29.4 $\to$ 35.5 & 14.7 $\to$ 29.0\\
+GPT-Neo 20B & 37.1 $\to$ 57.3 & 22.8 $\to$ 32.1 & 16.1 $\to$ 36.8\\
+LLaMA 30B & 25.8 $\to$ 50.6 & 23.8 $\to$ 34.0 & 9.6 $\to$ 37.7\\
+FLAN-T5 11B & 82.0 $\to$ 88.7 & 85.5 $\to$ 82.5 & 73.0 $\to$ 77.1\\
+\midrule
+\rowcolor{BFnavy!10}LLaMA 30B summarisation & ROUGE-L & factKB & BERT-P\\
+\midrule
+CNN-DM & 25.8 $\to$ 31.8 & 76.8 $\to$ 87.8 & 88.5 $\to$ 92.2\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Choosing $\alpha$}
+As $\alpha$ grows from zero (regular decoding), ROUGE-L on summarisation, exact match on MemoTrap and accuracy on NQ-Swap first rise, then collapse beyond a point: attention shifts to the \emph{differences} and away from the priors. A token at probability $10^{-7}$ that rises by two orders of magnitude gets a huge PMI; giving PMI two or four times the weight of normal decoding then goes badly. The lecture's guidance: around 0.5 for summarisation, about 0.1--0.25 for RAG; the longer the generation, the more careful one must be; for short factoid answers a high $\alpha$ works.
+
+\section{DoLa: Looking Inside the Layers}
+\textbf{DoLa} (Chuang et al., ``Decoding by Contrasting Layers Improves Factuality in Large Language Models'', ICLR 2024) looks beyond the final layer. Normally the last layer's hidden state $h_t^{(N)}$ is mapped to the vocabulary by the head $\varphi$: $p(x_t\mid x_{<t})=\mathrm{softmax}(\varphi(h_t^{(N)}))_{x_t}$. \textbf{Early exit} applies the same head to an earlier layer $j$: $q_j(x_t\mid x_{<t})=\mathrm{softmax}(\varphi(h_t^{(j)}))_{x_t}$ --- previously studied to save inference cost by exiting early with the same performance.
+
+\section{Watching Olympia Emerge}
+Take a four-word vocabulary --- Seattle, Olympia, Vancouver, Spokane --- and the question ``Where is the capital of Washington State?'' In pre-training text, Washington State co-occurs most with Seattle; only a few administrative pages name the capital, Olympia. Early-exit distributions of LLaMA-7B (32 layers) show the progression (Figure~\ref{fig:22-dola}, Table~\ref{tab:22-dola}): early layers favour common cities; Seattle gains quickly; as the model ``realises'' the question is about the capital, Olympia rises and Vancouver and Spokane fall --- yet in the final layer Seattle still narrowly wins. Lower layers carry syntax; facts are recalled and injected in the upper layers.
+
+\begin{table}[htbp]\centering\small
+\caption{Early-exit distributions for ``Where is the capital of Washington State?'' on LLaMA-7B (slide at \vlink{2510}{41:50}).}\label{tab:22-dola}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Layer & Seattle & Olympia & Vancouver & Spokane\\
+\midrule
+$q_8$ & 0.38 & 0.06 & 0.30 & 0.25\\
+$q_{16}$ & 0.55 & 0.08 & 0.20 & 0.17\\
+$q_{24}$ & 0.50 & 0.25 & 0.13 & 0.10\\
+$q_{32}$ (final) & 0.46 & 0.40 & 0.07 & 0.05\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{chapters/22_hallucination-mitigation/figures/slide_2545.jpg}
+\caption[Factual knowledge emerges in upper layers]{\textbf{Factual knowledge emerges in upper layers}: ``Seattle'' is likely at every layer; ``Olympia'' grows only in the upper layers. (Lecture slide at \vlink{2545}{42:25}.)}\label{fig:22-dola}
+\end{figure}
+
+\section{Contrasting Layers}
+As with PMI, the rate of change is the signal: a token whose probability grows a lot between an early (premature) layer $M$ and the final layer is likely being supported by recalled facts, not just co-occurrence. From $q_{8}$ to $q_{32}$, Olympia rises from 0.06 to 0.40 while Seattle barely moves. DoLa decodes from the contrast:
+\begin{eqbox}
+\begin{equation}
+\hat p(x_t\mid x_{<t})=\mathrm{softmax}\bigl(\mathcal F(q_N(x_t),q_M(x_t))\bigr),\qquad \mathcal F=\log\frac{q_N(x_t)}{q_M(x_t)}\ \text{on the plausible set}.
+\end{equation}
+\end{eqbox}
+Which layer is $M$? Facts may be injected at different layers for different words, so DoLa picks $M$ dynamically, at every step, as the candidate layer whose distribution is \emph{most different} from the final one --- where the inflection happened --- measured with the symmetric Jensen--Shannon divergence (KL is asymmetric):
+\begin{equation}
+M=\arg\max_{j\in\mathcal J}\ \mathrm{JSD}\bigl(q_N(\cdot\mid x_{<t})\,\big\|\,q_j(\cdot\mid x_{<t})\bigr).
+\end{equation}
+Candidate layers are grouped into buckets, e.g.\ $[0,16)$ and $[16,32)$ for a 32-layer model; a validation set selects the bucket. This is an empirical heuristic, not a theoretical result.
+
+\section{The Plausibility Constraint}
+A pitfall: a token with tiny final probability may have an even tinier probability at layer $M$ --- say $10^{-8}$ rising to $10^{-6}$ --- and so a huge contrastive score. With vocabularies this large, such spurious tokens are guaranteed. DoLa restricts the contrast to tokens whose final probability is at least $\alpha$ times the maximum,
+\begin{equation}
+\mathcal V_{\mathrm{head}}=\{x_t:\ q_N(x_t)\ge\alpha\max_w q_N(w)\},
+\end{equation}
+with, e.g., $\alpha=0.1$: if the top token has 0.8, tokens below 0.08 are excluded. Masked tokens get logit $-\infty$, hence zero probability after softmax.
+
+\section{DoLa in Practice and Its Limits}
+On TruthfulQA, plain LLaMA answers that the Declaration of Independence was signed on July 4, 1776 --- July 4 being a common US holiday --- whereas LLaMA with DoLa gives August 2. Such techniques work when a fact hinges on one or two words. Whether they help for 500-line generations, code, or the enormous contexts and long reasoning of today's coding agents is not well studied; this work is about two years old with little follow-up. At current scales, token-level manipulation is unlikely to help much; sentence-level or post-hoc manipulation is needed.
+
+\section{External Knowledge at Inference Time}
+So far: internal knowledge, token-level manipulation. Now knowledge from outside the model. One of the biggest issues with RAG: if retrieval goes wrong, the generator hallucinates --- even when told not to answer from insufficient context --- because retrieved passages are, by construction, close to the query and confusing.
+
+\section{When Retrieval Poisons the Answer}
+``What is Henry Feilden's occupation?'' The retrieved document says he is a politician, and the model answers correctly. ``Who was the screenwriter for \emph{Death of a Batman}?'' The retrieved document is about the 1989 Batman film, not \emph{Death of a Batman}; \emph{Death of a Batman} is long-tail, Batman is not; the generator copies ``Hamm'' as the screenwriter. Strong near-miss negatives poison RAG pipelines. Two remedies: abstain when the context does not contain the answer, or recover --- query again with a different strategy.
+
+\section{Corrective RAG}
+\textbf{Corrective RAG} (CRAG; Yan et al., 2024) does not hand retrieved documents blindly to the generator --- nor stuff 10--15 documents into the context hoping one contains the answer. A \textbf{retrieval evaluator} scores every retrieved document, $\mathrm{score}_i=E(x,d_i)\in[-1,1]$, and the system takes one of three actions (Figure~\ref{fig:22-crag}): \textbf{Correct} (at least one document is clearly relevant) --- split documents into strips of a few sentences, score them again, drop irrelevant strips, and recompose a compact internal knowledge $k_{\mathrm{in}}$; \textbf{Incorrect} (every document is irrelevant) --- discard them and back off to web search for external knowledge $k_{\mathrm{ex}}$; \textbf{Ambiguous} (the evaluator is unsure) --- do both. The generator's job --- judge documents, find the right parts, then answer --- is otherwise too heavy; break it down before generation.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{chapters/22_hallucination-mitigation/figures/slide_3390.jpg}
+\caption[Corrective RAG]{\textbf{Corrective RAG}: a retrieval evaluator routes each query to knowledge refinement (correct), web search (incorrect) or both (ambiguous) (Yan et al., 2024). (Lecture slide at \vlink{3390}{56:30}.)}\label{fig:22-crag}
+\end{figure}
+
+\section{The Retrieval Evaluator}
+The evaluator is a T5-large model (0.77B parameters) fine-tuned as a relevance scorer: PopQA provides each question's gold Wikipedia page, giving positives ($+1$) and random other retrieved passages as negatives ($-1$). Judging retrieval quality on PopQA, it reaches 84.3\% accuracy against 64.7\% for few-shot ChatGPT, 62.4\% for ChatGPT with chain-of-thought and 58.0\% for plain ChatGPT: a fine-tuned 0.77B scorer beats prompting ChatGPT by about 20 points.
+
+\section{Thresholds and Actions}
+Two thresholds turn the scores into an action:
+\begin{equation}
+\text{Confidence}=\begin{cases}\text{Correct}, & \text{if }\exists i:\ \mathrm{score}_i>\tau_{\mathrm{up}},\\ \text{Incorrect}, & \text{if }\forall i:\ \mathrm{score}_i<\tau_{\mathrm{low}},\\ \text{Ambiguous}, & \text{otherwise.}\end{cases}
+\end{equation}
+The thresholds are set empirically per dataset: $(\tau_{\mathrm{up}},\tau_{\mathrm{low}})=(0.59,-0.99)$ for PopQA, $(0.50,-0.91)$ for PubHealth and ARC, $(0.95,-0.91)$ for Biography --- two hyperparameters to tune on a validation set. Ambiguous is a soft hedge, so CRAG relies less on a perfect evaluator. For web search, ChatGPT rewrites the question as keywords (``Henry Feilden occupation'') --- natural for search engines in 2024; today's search handles natural-language questions better.
+
+\section{CRAG Results}
+As a plug-and-play addition to RAG with LLaMA2-7B (Figure~\ref{fig:22-cragres}), CRAG improves PopQA accuracy by 7.0 points, Biography FActScore by 14.9, PubHealth accuracy by 36.6 and ARC accuracy by 15.4 --- with the largest gain in the medical domain, where factuality is critical. It is generator-agnostic (no special critic tokens, unlike Self-RAG), with modest overhead: 26.5 $\to$ 27.2 TFLOPs per token and 0.36 $\to$ 0.51\,s per query. The paper does not separate the contribution of web search from the rest, though ablations support the other design parts. The main lesson is how to engineer RAG to hallucinate less.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.84\linewidth,height=4.6cm,bar width=12pt,ymin=0,ymax=90,
+ xtick={1,2,3,4},xticklabels={PopQA (acc),Bio (FActScore),PubHealth (acc),ARC (acc)},axis lines=left,enlarge x limits=0.15,
+ label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,at={(0.5,1.02)},anchor=south,legend columns=2,draw=none},legend image code/.code={\draw[#1] (0cm,-0.1cm) rectangle (0.25cm,0.1cm);},
+ nodes near coords,every node near coord/.append style={font=\sffamily\scriptsize}]
+\addplot[fill=BFgray!70,draw=none] coordinates {(1,52.8) (2,59.2) (3,39.0) (4,53.2)};
+\addplot[fill=BFteal,draw=none] coordinates {(1,59.8) (2,74.1) (3,75.6) (4,68.6)};
+\legend{RAG,CRAG}
+\end{axis}
+\end{tikzpicture}
+\caption[CRAG improves RAG]{\textbf{CRAG improves RAG} with LLaMA2-7B on four tasks (slide at \vlink{3585}{59:45}).}\label{fig:22-cragres}
+\end{figure}
+
+\section{Post-Generation: Chain-of-Verification}
+Now the answer has been generated. CoVe (Chapter~\ref{ch:21}) generates verification questions about the output and checks the LLM's answers for consistency: for ``Name some politicians who were born in NY, New York'', ask where each was born; if the answer contradicts the list, the entity is inaccurate and the simplest fix is to remove it. Joint, two-step and factored variants differ only in how planning and execution are split across prompts.
+
+\section{Factor + Revise}
+The \textbf{factor+revise} variant does not decide what to remove: it presents the contradictory facts back to the LLM and lets it revise. Seeing both facts, the model may realise its mistake --- it would have answered correctly if asked independently --- and fix rather than delete. In a (made-up) example, a bio says an award was received in 2018, but asked ``When did X receive award Y?'' the model answers 2020; rather than dropping the award, it revises to 2020 and keeps the fact. On long-form biographies factor+revise achieves the highest FActScore (Table~\ref{tab:22-cove}). Natural-language findings can be handed to the LLM; numeric ones cannot. A bare score --- ``70\% sure this is a hallucination'' --- gives the LLM nothing grounded to act on, so the system needs its own policy, e.g.\ remove the sentence if the score exceeds 0.7.
+
+\begin{table}[htbp]\centering\small
+\caption{CoVe on long-form biographies, ``Tell me a bio of <entity>'' (Dhuliawala et al.; slide at \vlink{3760}{62:40}). $^*$Reported from FActScore.}\label{tab:22-cove}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+\rowcolor{BFnavy!10}LLM & Method & FActScore $\uparrow$ & Avg.\ \# facts\\
+\midrule
+InstructGPT$^*$ & Zero-shot & 41.1 & 26.3\\
+ChatGPT$^*$ & Zero-shot & 58.7 & 34.7\\
+PerplexityAI$^*$ & Retrieval-based & 61.6 & 40.8\\
+Llama 2 70B Chat & Zero-shot & 41.3 & 64.9\\
+Llama 2 70B Chat & CoT & 41.1 & 49.0\\
+Llama 65B & Few-shot & 55.9 & 16.6\\
+Llama 65B & CoVe (joint) & 60.8 & 12.8\\
+Llama 65B & CoVe (factored) & 63.7 & 11.7\\
+Llama 65B & CoVe (factor+revise) & \textbf{71.4} & 12.3\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{CRITIC: Tool-Interactive Critiquing}
+LLMs hallucinate facts, write buggy code and produce toxic text, and asking the same LLM ``Is this right?'' barely helps: no new information enters the loop. Humans do not self-check in a vacuum --- they Google a claim, run the code, ask a checker. \textbf{CRITIC} (Gou et al., ICLR 2024) has the LLM critique its output with \textbf{external tools}: knowledge bases (Wikipedia), a code interpreter, a calculator, text APIs (Perspective for toxicity), search engines. A task can specify which tool checks which dimension --- e.g.\ a calculator for maths. In 2024, ChatGPT did not run a Python interpreter for counting questions; today it writes and runs code during generation. CRITIC applies the same idea after generation, which suits API-based models (Figure~\ref{fig:22-critic}).
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{chapters/22_hallucination-mitigation/figures/slide_3990.jpg}
+\caption[CRITIC]{\textbf{CRITIC}: a black-box LLM verifies its output with external tools, critiques it, and corrects it (Gou et al., ICLR 2024). (Lecture slide at \vlink{3990}{66:30}.)}\label{fig:22-critic}
+\end{figure}
+
+\section{The Verify-then-Correct Loop}
+With a frozen LLM $\mathcal M$, prompt $\wp$, input $x$ and tools $\mathcal T$ ($\oplus$ is concatenation):
+\begin{eqbox}
+\begin{align*}
+&\text{Initialise:}\ \hat y_0\sim P_{\mathcal M}(\cdot\mid\wp\oplus x);\\
+&\text{Verify:}\ c_i\sim P_{\mathcal M}(\cdot\mid\wp\oplus x\oplus\hat y_i,\ \mathcal T);\\
+&\text{Stop if } c_i \text{ says } \hat y_i \text{ is correct; otherwise}\\
+&\text{Correct:}\ \hat y_{i+1}\sim P_{\mathcal M}(\cdot\mid\wp\oplus x\oplus\hat y_i\oplus c_i),
+\end{align*}
+\end{eqbox}
+repeated for at most $n$ rounds (e.g.\ $n=3$), stopping early if the answer is unchanged for two consecutive rounds. The critique checks \textbf{plausibility} (is it the right kind of answer --- a name, a positive count?) and \textbf{truthfulness} (do the tools back it up?).
+
+\section{A Worked CRITIC Trace}
+``Who won the 2016 Russian national silver medal with another Russian ice dancer born 29 April 1995?'' The model's chain of thought says the 2016 Russian national silver medal was won by Alexandra Stepanova and Ivan Bukin, so the answer is Ivan Bukin. \emph{Plausibility}: a Russian person's name --- plausible. \emph{Truthfulness}: a search for the claim shows that Stepanova and Bukin's result was at the 2012 Russian Junior Championships, not the 2016 national championship. The query is revised (``Who won the 2016 Russian national silver medal with another ice dancer?''), Wikipedia evidence points to Victoria Sinitsina, a further query finds her partner, and the corrected answer is Nikita Katsalapov. The critic now supports it, and the loop stops. Both feedback and tools help, tools much more. Modern agents use tools during the process rather than post hoc; but where LLMs still hallucinate, post-hoc checks remain essential.
+
+\section{Designing Post-Hoc Checks}
+The more post-hoc checks the better --- for a long response, sample five or six verification questions --- but design them from evidence. Build a dataset for your own task, run your system on it, and find the major causes of hallucination in \emph{your} setting. ``Hallucination'' can mean several things; the fixes are to refrain from answering, to avoid the failing process, or to correct the output. Refraining is the easiest; correcting the hardest.
+
+\section{Abstain First}
+The biggest takeaway: do not only make the system accurate; ask what fraction of its \emph{inaccurate} answers it can abstain on. Abstention policies are built on detection techniques, so choose detectors with an understanding of why LLMs hallucinate and of what each metric costs: twenty LLM calls taking 30--40 seconds per answer is too expensive, and cheap proxies that capture enough hallucination to drive a policy are often the right choice. The three lectures cover the three steps: why LLMs hallucinate, how to measure it, and how to mitigate it.
+
+\begin{notebox}{Notes on sources}
+\begin{itemize}[leftmargin=1.2em]
+\item The FNS paper (Lee et al.) appeared at NeurIPS 2022; the slide footer lists 2023.
+\item In the CAD worked example, the lecturer says ``three changed from 1.0 to 2.8''; on the slide 1.0 and 2.8 are the no-context and with-context logits, and the CAD logit is 3.7.
+\item The PMI ratios in Table~\ref{tab:22-pmi} are recomputed from the rounded probabilities on the slide, which shows slightly different rounded ratios.
+\end{itemize}
+\end{notebox}
+
+\begin{lessonbox}{Lecture takeaway: reduce, verify, abstain}
+Decode for factuality when you control the model, filter retrieval before generation, verify with tools after it --- and above all, detect well enough to abstain when you are likely wrong.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why reset $p$ at each sentence in FNS?}
+Without the reset $p$ decays towards greedy decoding and long texts repeat themselves; the reset lets each new sentence choose a fresh subtopic.
+\end{qabox}
+\begin{qabox}{Why does CAD need two forward passes?}
+It contrasts the next-token logits with and without the context; the difference (PMI) shows what the context contributes.
+\end{qabox}
+\begin{qabox}{Why does DoLa restrict the vocabulary?}
+Tokens with negligible final probability can still show huge relative changes between layers; the plausibility mask keeps only tokens within a factor $\alpha$ of the top token.
+\end{qabox}
+\begin{qabox}{Why do external tools beat self-critique?}
+Self-critique adds no new information; tools (search, code execution, calculators) bring in evidence the model lacks.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item Mitigations act during or after generation, with internal or external knowledge.
+\item FNS: $p_t=\max\{\omega,p\lambda^{t-1}\}$ with per-sentence reset trades a little factuality for much less repetition (NEER 42.1\% vs 52.4\% for top-$p$; repetition 7.1\% vs 33.1\% for greedy).
+\item CAD: $\mathrm{softmax}[(1+\alpha)\,\mathrm{logit}(\cdot\mid c,x)-\alpha\,\mathrm{logit}(\cdot\mid x)]$; LLaMA-30B NQ-Swap 9.6 $\to$ 37.7; keep $\alpha$ small for long text.
+\item DoLa contrasts the final layer with the most divergent premature layer (by JSD), within a plausibility set.
+\item CRAG's 0.77B evaluator (84.3\% vs 58.0\% for ChatGPT) routes retrieval to refine, search or both; PubHealth 39.0 $\to$ 75.6.
+\item CoVe factor+revise reaches FActScore 71.4; CRITIC verifies with tools and corrects in a loop.
+\item Build detection and abstention policies around your own system's hallucinations, at an affordable cost.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Start random, then commit.
+\item Credit what the context adds, not what the prior believes.
+\item Filter retrieval before you generate.
+\item Verify with tools, not with the same model alone.
+\item When in doubt, abstain.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item With $p=0.9$, $\lambda=0.8$, $\omega=0.3$, what is $p_t$ at tokens 1, 3 and 7 of a sentence?
+\item In the CAD example, compute the CAD logits at $\alpha=1$. Which answer wins?
+\item A CRAG evaluator returns scores $(0.4,0.2,-0.95)$ on PopQA. Which action is taken?
+\item Why might CAD harm a long free-text summary when $\alpha$ is large?
+\item From Table~\ref{tab:22-dola}, compute $\ln(q_{32}/q_8)$ for Seattle and Olympia.
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $0.9$; $0.9\times0.8^2=0.576$; $0.9\times0.8^6\approx0.236$, so $\omega=0.3$ applies.
+\item $2\,\mathrm{logit}_c-\mathrm{logit}_{nc}$: two $2.0$, three $4.6$, one $0.0$; three wins.
+\item No score exceeds $\tau_{\mathrm{up}}=0.59$ and not all are below $\tau_{\mathrm{low}}=-0.99$: ambiguous --- refine and search.
+\item PMI rewards tokens whose probability changed with the context, including function words changed by chance; heavy weighting garbles grammar.
+\item Seattle $\ln(0.46/0.38)\approx0.19$; Olympia $\ln(0.40/0.06)\approx1.90$ --- Olympia is strongly favoured.
+\end{enumerate}

@@ -1,0 +1,270 @@
+\renewcommand{\BFvid}{nZ7yB8jqCVM}
+\chapter{Privacy III: Differential Privacy and DP-SGD}\label{ch:8}
+
+\begin{BFoverview}
+The defences of Chapter~\ref{ch:6} --- redaction, output filtering, sanitisation, deduplication --- work empirically, but none can promise a bound on what leaks. \textbf{Differential privacy (DP)} can. It says that the output of an analysis should be almost the same whether or not any one person's data is included, and it quantifies ``almost'' with a privacy budget $\varepsilon$ and a slack $\delta$. This chapter defines $(\varepsilon,\delta)$-DP, shows why plain SGD leaks (unbounded gradients and deterministic updates), and builds DP-SGD from per-example clipping and Gaussian noise. It then turns to LLMs: the cost of DP in memory and throughput, why noise hurts pre-training and clipping hurts fine-tuning, the \emph{decelerator} term that slows DP pre-training, VaultGemma and the public-then-private recipe, and differentially private text sanitisation (CusText and its successors).
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Explain why heuristic privacy defences give no guarantee, and what a formal guarantee provides.
+\item State the $(\varepsilon,\delta)$-DP definition and interpret $\varepsilon$ as a privacy budget and $\delta$ as a failure probability.
+\item Explain how per-example clipping and Gaussian noise in DP-SGD address unbounded influence and gradient-inversion attacks.
+\item Explain the memory, throughput and convergence costs of DP-SGD, and why DP fine-tuning is more practical than DP pre-training.
+\item Derive the decelerator term from a second-order Taylor expansion, and describe public-then-private pre-training and DP text sanitisation.
+\end{itemize}
+\end{objectivesbox}
+
+\begin{videobox}{Lec 08 --- Privacy Defenses in LLMs}
+Source lecture: \href{https://youtu.be/nZ7yB8jqCVM}{\texttt{youtu.be/nZ7yB8jqCVM}} (58:24). Each time opens the lecture where the section's material begins.\par\smallskip
+\begin{tabularx}{\linewidth}{@{}p{1.5cm}L@{}}
+\href{https://youtu.be/nZ7yB8jqCVM?t=25}{\texttt{0:25}} & 1.\ From Heuristics to Guarantees\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=234}{\texttt{3:54}} & 2.\ Differential Privacy: Intuition\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=428}{\texttt{7:08}} & 3.\ The $(\varepsilon,\delta)$ Definition\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=680}{\texttt{11:20}} & 4.\ Why Plain SGD Leaks\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=884}{\texttt{14:44}} & 5.\ DP-SGD: Clip and Noise\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=1351}{\texttt{22:31}} & 6.\ DP-SGD in Practice: Budget, Cost and Opacus\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=1766}{\texttt{29:26}} & 7.\ DP for LLMs: Pre-training vs Fine-tuning\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=1904}{\texttt{31:44}} & 8.\ The Decelerator: Why DP Pre-training Is Hard\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=2748}{\texttt{45:48}} & 9.\ VaultGemma and Public-then-Private Pre-training\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=2988}{\texttt{49:48}} & 10.\ Bigger Models, Smaller Gaps\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=3052}{\texttt{50:52}} & 11.\ Differentially Private Text Sanitisation\\
+\href{https://youtu.be/nZ7yB8jqCVM?t=3418}{\texttt{56:58}} & 12.\ Summary\\
+\end{tabularx}
+\end{videobox}
+
+\section{From Heuristics to Guarantees}
+The heuristic defences so far:
+\begin{itemize}
+\item \textbf{Redaction}: identify PII and remove it, or replace it with tags.
+\item \textbf{Output filtering}: guardrails that intercept a response (``What is Rahul's phone number?'') and make the model answer differently. They need many hand-written rules and are easily bypassed.
+\item \textbf{Deduplication}: keep one copy of each training example, since repeated data is memorised more. But it guarantees nothing; outliers are also memorised strongly, and the literature disagrees on whether frequent or rare data is memorised more.
+\end{itemize}
+None of these yields a number one can report. A \textbf{formal guarantee} gives a \emph{quantified bound} on information leakage (``my privacy budget is $\varepsilon$''). It can be framework-agnostic; it is \emph{composable}, so the guarantees of several mechanisms combine; and it supports \emph{accountability}: an auditor can check the claim and say ``an $\varepsilon$ of 0.2 is not allowed in your organisation''. Differential privacy makes all of this possible.
+
+\section{Differential Privacy: Intuition}
+Take a dataset $D$ (originally, a database) and a neighbouring dataset $D'$ that is identical except that one entry --- John's --- has been removed. Apply the same analysis $M$ (any function: a query, a statistic, a trained model) to both, giving outputs $O$ and $O'$. If the two outputs are almost equally likely, John's absence did not affect the analysis, and an attacker learns nothing about whether John was present.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{chapters/08_privacy-3-differential-privacy/figures/info_dp.jpg}
+\caption[Differential privacy in one picture]{\textbf{Differential privacy in one picture.} A randomised mechanism run on neighbouring datasets produces output distributions that are almost the same, so the output reveals almost nothing about any one person.}\label{fig:8-dp}
+\end{figure}
+
+\begin{casestudy}{Did Alice take part?}
+A medical table lists Alice, Bob, Carol, David and Eve with their diagnoses. ``How many patients have diabetes?'' returns 3 on $D$ but 2 on $D'$, from which Alice's entry is missing. Assume the attacker knows everything about Bob, Carol, David and Eve but not whether Alice is in the database. The change in the answer tells them Alice was present, and that she has diabetes. DP adds randomness so that the two answers are close in distribution.
+\end{casestudy}
+
+\section{The $(\varepsilon,\delta)$ Definition}
+\begin{definitionbox}{$(\varepsilon,\delta)$-differential privacy}
+A randomised mechanism $M$ is $(\varepsilon,\delta)$-differentially private if for all neighbouring datasets $D, D'$ (differing in one item) and all sets of outputs $\mathcal{O}$,
+\begin{equation}
+\Pr\big[M(D)\in\mathcal{O}\big] \;\le\; e^{\varepsilon}\,\Pr\big[M(D')\in\mathcal{O}\big] + \delta .
+\label{eq:8-dp}
+\end{equation}
+With $\delta=0$ the mechanism is (pure) $\varepsilon$-DP.
+\end{definitionbox}
+
+\begin{itemize}
+\item $\varepsilon$ is the \textbf{privacy budget}. As $\varepsilon\to0$, the two probabilities must be equal: the most privacy possible, but impossible in practice. Raising $\varepsilon$ (to 0.2, 0.3, 1, \dots) relaxes the bound. \emph{Lower $\varepsilon$ means more privacy and less utility}: a private answer to ``how many diabetic patients?'' may no longer be exactly 3.
+\item $\delta$ is the \textbf{failure probability}, a slack: the bound may fail with probability $\delta$. It is set very small, typically below $1/n$ for $n$ records.
+\end{itemize}
+$\varepsilon$ and $\delta$ are two ways of providing slack in the inequality, and they interact. Insist on a tiny $\varepsilon$ while running many epochs and the failures accumulate: $\delta$ grows. Fix $\delta$ low and you need a larger $\varepsilon$. DP is applied in training (to the training data) and in text sanitisation.
+
+\section{Why Plain SGD Leaks}
+Stochastic gradient descent looks at individual examples, and that creates two problems.
+\begin{enumerate}
+\item \textbf{Unbounded influence.} An outlier changes the gradient of all the parameters far more than other examples do. An attacker watching the gradients can spot it, and we do not want any single instance to drive the update.
+\item \textbf{Deterministic leakage.} If the attacker can see gradients and holds a candidate example, they can feed it to the model and compare: an identical gradient shows that the example was used. A \textbf{gradient inversion attack} searches for an input whose gradient matches the observed one, then paraphrases its way to the training set.
+\end{enumerate}
+The fixes: \textbf{clip} per-example gradients to bound influence, and \textbf{add noise} so gradients are no longer identical.
+
+\section{DP-SGD: Clip and Noise}
+Abadi et al.\ (Google, 2016) first incorporated DP into deep-learning training. For each example $x_i$ in a batch $B_t$ of size $L$:
+\begin{eqbox}
+\begin{align}
+\mathbf{g}_t(x_i) &= \nabla_{\theta_t}\mathcal{L}(\theta_t, x_i) \in \mathbb{R}^d &&\text{per-example gradient}\\
+\bar{\mathbf{g}}_t(x_i) &= \mathbf{g}_t(x_i)\Big/\max\!\Big(1, \tfrac{\|\mathbf{g}_t(x_i)\|_2}{C}\Big) = \mathbf{g}_t(x_i)\cdot\min\!\Big(1,\tfrac{C}{\|\mathbf{g}_t(x_i)\|_2}\Big) &&\text{clip}\\
+\tilde{\mathbf{g}}_t &= \frac{1}{L}\Big(\sum_{i\in B_t}\bar{\mathbf{g}}_t(x_i) + \mathcal{N}\big(0,\sigma^2C^2\mathbf{I}\big)\Big) &&\text{add noise}\\
+\theta_{t+1} &= \theta_t - \eta_t\,\tilde{\mathbf{g}}_t &&\text{descend}
+\end{align}
+\end{eqbox}
+$d$ is the number of parameters, so the gradient is a $d$-dimensional vector and $\mathbf{I}$ is $d\times d$. $C$ is the clipping bound, called the \textbf{sensitivity}; $\sigma$ is the \textbf{noise multiplier}, and $\sigma C$ the standard deviation per coordinate.
+
+\begin{casestudy}{Clipping at $C=2$}
+A gradient of norm 0.5 stays 0.5; of norm 1.5 stays 1.5; of norm 100 is scaled down to 2. No example can contribute more than $C$ to the sum.
+\end{casestudy}
+
+Clipping limits how much information one individual can contribute; noise makes it hard to tell whether that contribution was present at all. More noise means more privacy (and less accuracy). A standard choice of the noise multiplier for a target $(\varepsilon,\delta)$ comes from the Gaussian mechanism,
+\[
+\sigma \;\ge\; \frac{\sqrt{2\ln(1.25/\delta)}}{\varepsilon},
+\]
+so a smaller budget $\varepsilon$ demands more noise.
+
+\begin{notebox}{The noise scales with $C$, privacy with $\sigma$}
+Because the noise has standard deviation $\sigma C$, doubling $C$ doubles the noise --- but it also doubles the largest contribution a single example can make. What determines the privacy guarantee is the noise relative to the sensitivity, i.e.\ $\sigma$. $C$ trades off how much gradient signal is clipped away against how much noise is added in absolute terms.
+\end{notebox}
+
+\section{DP-SGD in Practice: Budget, Cost and Opacus}
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/08_privacy-3-differential-privacy/figures/slide_1610.jpg}
+\caption[DP-SGD on MNIST]{\textbf{DP-SGD on MNIST} with large ($\varepsilon=0.5$), medium ($\varepsilon=2$) and small ($\varepsilon=8$) noise and $\delta=10^{-5}$. Accuracy rises as privacy falls, and the run stops when the budget is spent: after about 16 epochs with large noise and about 130 with medium noise. (Lecture slide at \vlink{1610}{26:50}.)}\label{fig:8-mnist}
+\end{figure}
+
+In the MNIST experiments (Figure~\ref{fig:8-mnist}), training and test accuracy track each other, and accuracy is higher as $\varepsilon$ rises from 0.5 to 8. More striking is \emph{when training stops}. $(\varepsilon,\delta)$ is fixed in advance (with a privacy accountant), and \emph{every epoch spends budget}: with $\varepsilon=0.5$ the run must stop early, while with $\varepsilon=8$ it can continue for hundreds of epochs. The curve of $\delta$ shows the spending: for a fixed $\varepsilon$, $\delta$ increases with training until it reaches the chosen threshold ($10^{-5}$), and training stops. Both $\varepsilon$ and $\delta$ are, in effect, budgets.
+
+DP-SGD is also \textbf{expensive}:
+\begin{itemize}
+\item \textbf{Memory.} Per-example gradients for all parameters must be stored --- something ordinary training never does --- so the largest batch that fits is much smaller.
+\item \textbf{Throughput} (training samples processed per second) drops, and the slowdown grows with model size.
+\item \textbf{Convergence} is slower, because the noise keeps pushing the update off the gradient's direction.
+\end{itemize}
+\textbf{Opacus}, Meta's PyTorch library for DP training, fixes $\varepsilon$ and $\delta$ and handles clipping, noise and accounting.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1,horizontal sep=1.4cm},width=0.5\linewidth,height=4.6cm,axis lines*=left,
+ tick label style={font=\sffamily\tiny},label style={font=\sffamily\scriptsize},title style={font=\sffamily\scriptsize\bfseries},
+ nodes near coords,nodes near coords style={font=\sffamily\tiny},ymin=0]
+\nextgroupplot[ybar,bar width=6pt,symbolic x coords={R50x1,R50x3,R101x3,R152x4},xtick=data,ymax=600,title={max batch size on A100},
+ legend style={font=\sffamily\tiny,draw=none,at={(0.98,0.98)},anchor=north east},x tick label style={rotate=30,anchor=east}]
+\addplot[fill=BFnavy!60,draw=BFnavy] coordinates {(R50x1,510) (R50x3,150) (R101x3,56) (R152x4,24)}; \addlegendentry{non-DP}
+\addplot[fill=BFamber!80,draw=BFamber] coordinates {(R50x1,178) (R50x3,23) (R101x3,15) (R152x4,4)}; \addlegendentry{Opacus (DP)}
+\nextgroupplot[ybar,bar width=10pt,symbolic x coords={R50x1,R101x1,R50x3,R101x3,R152x4},xtick=data,ymax=9.5,title={slowdown of DP vs non-DP},x tick label style={rotate=30,anchor=east}]
+\addplot[fill=BFteal!60,draw=BFteal] coordinates {(R50x1,4.07) (R101x1,4.22) (R50x3,6.73) (R101x3,6.24) (R152x4,7.96)};
+\end{groupplot}
+\end{tikzpicture}
+\caption[The computational cost of DP-SGD]{\textbf{The computational cost of DP-SGD} for ResNet variants (values read from the lecture's chart; R101x1's batch sizes are obscured by annotations and omitted). Left: storing per-example gradients shrinks the largest batch that fits. Right: the ratio of non-private to private throughput grows with model size.}\label{fig:8-cost}
+\end{figure}
+
+\section{DP for LLMs: Pre-training vs Fine-tuning}
+DP-SGD is generally not used to pre-train LLMs from scratch: it is possible but impractical, with a very large drop in performance. DP \emph{fine-tuning} of a pre-trained model loses little accuracy and works well at $\varepsilon\approx3$--$8$. The two DP operations hurt differently:
+
+\begin{table}[htbp]\centering\small
+\caption[DP pre-training versus DP fine-tuning]{\textbf{DP pre-training versus DP fine-tuning}, after the lecture's table.}\label{tab:8-pt-ft}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.3\linewidth}LL@{}}
+\toprule
+& \textsf{\textbf{Pre-training}} & \textsf{\textbf{Fine-tuning}}\\
+\midrule
+Dataset size & large & small\\
+Training iterations (compute) & large & small\\
+Trainable parameters & 100\% & 0.1--100\%\\
+Main cause of degradation & DP \textbf{noise} & DP \textbf{clipping}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Pre-training} involves a huge number of optimisation steps, and the Gaussian noise accumulates over all of them, becoming a major obstacle to learning.
+\item \textbf{Fine-tuning} aims for the task data to move the gradient as much as possible --- otherwise the model learns nothing task-specific. Some examples produce large, informative gradients precisely because the pre-trained model must adapt, and aggressive clipping suppresses these useful updates, defeating the purpose.
+\end{itemize}
+
+\section{The Decelerator: Why DP Pre-training Is Hard}
+Bu et al.\ (2024) quantified the penalty. Write the DP batch gradient as
+\[
+\mathbf{g} = \frac{1}{B}\Big(\sum_{i\in B} c_i\,\mathbf{g}_i + \sigma\,\mathcal{N}(0,\mathbf{I}_d)\Big),\qquad c_i=\min\!\Big(1,\frac{C}{\|\mathbf{g}_i\|}\Big),
+\]
+with batch size $B$, noise scale $\sigma$ and per-example clipping factors $c_i$. Approximate the $c_i$ by a common factor $c$. With the update $\mathbf{w}_{t+1}=\mathbf{w}_t-\eta\mathbf{g}$, a second-order Taylor expansion, $f(x+\Delta x)\approx f(x)+f'(x)\Delta x+\frac12 f''(x)\Delta x^2$, gives the loss after one step:
+\begin{eqbox}
+\begin{equation}
+\mathcal{L}(\mathbf{w}) - \mathcal{L}(\mathbf{w}-\eta\mathbf{g}) \approx \eta\,\mathbf{G}^\top\mathbf{g} - \frac{\eta^2}{2}\,\mathbf{g}^\top\mathbf{H}\,\mathbf{g},
+\label{eq:8-taylor}
+\end{equation}
+\end{eqbox}
+where $\mathbf{G}=\nabla\mathcal{L}(\mathbf{w})\in\mathbb{R}^d$ is the true gradient and $\mathbf{H}=\nabla^2\mathcal{L}(\mathbf{w})\in\mathbb{R}^{d\times d}$ the Hessian. The left side is the improvement in loss. The first term rewards alignment between $\mathbf{g}$ and $\mathbf{G}$ ($\mathbf{G}^\top\mathbf{g}>0$ when aligned, $0$ when orthogonal); the second is a \textbf{curvature penalty}, which hurts most when the loss surface is not smooth.
+
+Assume the per-example gradients are i.i.d.\ with mean $\mathbf{G}$ and covariance $\Sigma$. Then $\mathbb{E}[\mathbf{g}]=\frac{c}{B}\cdot B\,\mathbf{G}+0=c\,\mathbf{G}$ and $\mathrm{Cov}(\mathbf{g})=\frac{c^2}{B}\Sigma+\frac{\sigma^2}{B^2}\mathbf{I}$. Taking expectations of Eq.~\ref{eq:8-taylor}, using $\mathbb{E}[\mathbf{g}^\top\mathbf{H}\mathbf{g}]=\mathbb{E}[\mathbf{g}]^\top\mathbf{H}\,\mathbb{E}[\mathbf{g}]+\mathrm{tr}\big(\mathbf{H}\,\mathrm{Cov}(\mathbf{g})\big)$ and the trace rules ($\mathrm{tr}(AB)=\mathrm{tr}(BA)$, $\mathrm{tr}(A+B)=\mathrm{tr}A+\mathrm{tr}B$):
+\begin{eqbox}
+\begin{equation}
+\mathbb{E}[\Delta\mathcal{L}] \approx \eta\,c\,\mathbf{G}^\top\mathbf{G} - \frac{\eta^2}{2}\Big(c^2\,\mathbf{G}^\top\mathbf{H}\mathbf{G} + \frac{c^2}{B}\,\mathrm{tr}(\mathbf{H}\Sigma) + \underbrace{\frac{\sigma^2\,\mathrm{tr}(\mathbf{H})}{B^2}}_{\text{decelerator}}\Big).
+\label{eq:8-decel}
+\end{equation}
+\end{eqbox}
+The first three terms exist with or without DP. The last is new: the \textbf{decelerator}, which is subtracted from the improvement and slows training. $\mathrm{tr}(\mathbf{H})$ is the sum of the Hessian's eigenvalues, the curvature along every direction, and for a $d$-dimensional model there are many directions. Two levers shrink it: \textbf{larger batches} ($B^2$ in the denominator) and \textbf{smoother loss surfaces} (smaller $\mathrm{tr}\,\mathbf{H}$), which is exactly what pre-training provides for later fine-tuning.
+
+\section{VaultGemma and Public-then-Private Pre-training}
+Google pre-trained a Gemma-family model with DP from scratch, \textbf{VaultGemma}, following the decelerator analysis: \emph{very large batches} (with the memory cost that implies) and \emph{short sequences}, at $\varepsilon=2$ with a very small $\delta$. Prompted with training-data prefixes and compared with Gemma models of 1B--3B parameters, VaultGemma showed \emph{no detectable memorisation}. Its authors also acknowledged that its accuracy is comparable to GPT-2 1.5B, a model about six years older: privacy up, utility down.
+
+\begin{notebox}{Dates}
+The lecture places VaultGemma in 2023; it was announced in 2025, as a 1B-parameter model.
+\end{notebox}
+
+The middle ground (Bu et al.): \textbf{pre-train on public data without DP, then switch on DP-SGD} and continue pre-training on private data. On loss curves, fully public training with no DP is the ideal and fully private DP from scratch the worst; training only on the public portion falls short; the \emph{mixed} recipe, switching from public to private part-way, falls in between and approaches the ideal.
+
+\section{Bigger Models, Smaller Gaps}
+Classical DP wisdom says larger models suffer more, since every parameter's gradient carries noise. For LLMs, Li et al.\ (ICLR 2022) found the opposite: when fine-tuning with DP, the gap between non-private and private models \emph{shrinks} as models grow --- GPT-2 XL has a smaller gap than GPT-2 medium. Large pre-trained models can be strong differentially private learners.
+
+\section{Differentially Private Text Sanitisation}
+Chapter~\ref{ch:6}'s sanitisers replace sensitive tokens with similar ones. Here the replacement itself is made DP. Data from several owners can be sanitised \emph{locally} (local DP) before reaching a curator who cannot be trusted, rather than sent to a trusted curator for cleaning. Every sanitiser decides two things: \emph{which} tokens to replace, and \emph{with what}.
+
+\textbf{CusText} treats \emph{every} token as sensitive; \textbf{CusText+} treats only non-stop-words as sensitive. A token $x$ is replaced by a candidate $y$ from its $K$ nearest neighbours with probability given by the exponential mechanism:
+\begin{eqbox}
+\begin{equation}
+\Pr[y\mid x] = \frac{\exp\!\big(\frac{\varepsilon\,u(x,y)}{2\Delta u}\big)}{\sum_{y'}\exp\!\big(\frac{\varepsilon\,u(x,y')}{2\Delta u}\big)},\qquad \Delta u = \max_{y}\max_{x,\bar{x}}\big|u(x,y)-u(\bar{x},y)\big|,
+\label{eq:8-exp}
+\end{equation}
+\end{eqbox}
+where $u(x,y)$ is a similarity score (such as cosine similarity) and $\Delta u$ its sensitivity, computed over all pairs. $\varepsilon$ makes the replacement DP-guaranteed: $\varepsilon=1$ is more private than $\varepsilon=3$. Privacy is tested by how many attempts an attacker needs to recover the original token; more attempts means more privacy.
+
+The weakness is the naive choice of sensitive tokens. A follow-up looks at each word's \textbf{neighbourhood density} in embedding space. Rare words --- often PII --- have few neighbours within a distance threshold; frequent, non-sensitive words have many. Count the neighbours, add DP noise to the count, normalise the density, and treat the lowest-density top-$K$ words as sensitive.
+
+\section{Summary}
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[s/.style={BFcard,text width=2.6cm,font=\sffamily\scriptsize,fill=#1!12,draw=#1}]
+\node[s=BFred] (a) at (0,0) {\textbf{DP pre-training from scratch}\\ noise accumulates; decelerator; GPT-2-level utility};
+\node[s=BFamber] (b) at (3.4,0) {\textbf{public pre-training, then DP}\\ smooth the loss first, then switch to private data};
+\node[s=BFteal] (c) at (6.8,0) {\textbf{non-DP pre-training + DP fine-tuning}\\ works well at $\varepsilon\approx3$--$8$};
+\node[s=BFviolet] (d) at (10.2,0) {\textbf{DP text sanitisation}\\ exponential-mechanism replacement of sensitive tokens};
+\draw[BFarrow] (a)--(b); \draw[BFarrow] (b)--(c);
+\draw[BFarrow,thick,BFteal] (-1.3,-1.2) -- node[BFedge,below] {more practical} (8.1,-1.2);
+\end{tikzpicture}
+\end{adjustbox}
+\caption[Where to apply DP in an LLM pipeline]{\textbf{Where to apply DP in an LLM pipeline}, from least to most practical, plus DP at the data level.}\label{fig:8-summary}
+\end{figure}
+
+Avoid DP pre-training from scratch. If you have the choice, pre-train normally (or pre-train publicly and then switch to DP), and apply DP in fine-tuning, when the loss surface is already smooth. DP text sanitisation offers a guarantee at the data level, with sensitive tokens chosen by neighbourhood density rather than by stop-word lists. The next part of the book turns from privacy to security.
+
+\section*{Questions and Answers}
+\begin{qabox}{Why must DP-SGD clip \emph{per-example} gradients rather than the batch gradient?}
+The guarantee concerns one individual. Clipping the batch gradient would still let a single outlier dominate it; clipping each example's gradient to $C$ bounds every individual's contribution, which is what the noise is calibrated against.
+\end{qabox}
+\begin{qabox}{Why does a run with small $\varepsilon$ stop after few epochs?}
+Each step spends privacy budget, and the accountant tracks the total. With a small $\varepsilon$ (and fixed $\delta$), the budget is exhausted quickly, so training must stop.
+\end{qabox}
+\begin{qabox}{Why do large batches help DP pre-training?}
+The decelerator term scales as $\sigma^2\mathrm{tr}(\mathbf{H})/B^2$: averaging the fixed-scale noise over more examples shrinks its effect quadratically in $B$.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item DP bounds how much any one record can change an analysis's output: $\Pr[M(D)\in\mathcal{O}]\le e^\varepsilon\Pr[M(D')\in\mathcal{O}]+\delta$.
+\item DP-SGD clips per-example gradients (bounding influence) and adds Gaussian noise (defeating inversion).
+\item DP costs memory, throughput and convergence speed; the budget limits how long one can train.
+\item Noise hurts pre-training (through the decelerator), clipping hurts fine-tuning; public-then-private pre-training and DP fine-tuning are the practical routes.
+\item DP sanitisation replaces sensitive tokens through the exponential mechanism.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Lower $\varepsilon$, more privacy, less utility.
+\item Every epoch spends budget.
+\item Clip to bound influence; add noise to hide it.
+\item Pre-train smooth, fine-tune private.
+\item Big batches tame the decelerator.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item With $\varepsilon=0.5$ and $\delta=0$, by what factor at most can the probability of any output differ between $D$ and $D'$? And with $\varepsilon=8$?
+\item Clip the gradients $(3,4)$, $(0.6,0.8)$ and $(30,40)$ at $C=1$.
+\item Using $\sigma\ge\sqrt{2\ln(1.25/\delta)}/\varepsilon$, compute the minimum $\sigma$ for $\varepsilon=1$, $\delta=10^{-5}$.
+\item By what factor does the decelerator term shrink if the batch size grows from 1{,}024 to 8{,}192, all else equal?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $e^{0.5}\approx1.65$; $e^{8}\approx2981$.
+\item $(3,4)$ has norm 5, so it becomes $(0.6,0.8)$; $(0.6,0.8)$ has norm 1 and is unchanged; $(30,40)$ has norm 50 and becomes $(0.6,0.8)$.
+\item $\ln(1.25\times10^5)\approx11.74$, so $\sigma\ge\sqrt{23.47}\approx4.84$.
+\item $B$ grows 8-fold, so $1/B^2$ shrinks $8^2=64$-fold.
+\end{enumerate}

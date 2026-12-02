@@ -1,0 +1,359 @@
+\chapter{Bias and Fairness I: Definitions, Harms and Sources of Bias}\label{ch:11}
+
+\begin{BFoverview}
+This chapter opens the bias and fairness part of the course, taught by Yatin Nandwani of IBM. It begins with headlines about AI-driven layoffs, hiring screens and chatbot politics, and asks what exactly has gone wrong and who is harmed. It separates the several meanings of ``bias'' and pins down the one that matters here: a skew that is unfair to a group defined by a protected trait. It then sets out the classical framework of algorithmic fairness --- procedural versus outcome fairness, individual versus group fairness, demographic parity and equalised odds --- and explains why it falls short for LLMs, which make every kind of decision at once and also produce text, causing \emph{representational} as well as \emph{allocational} harm. The second half follows bias through the LLM pipeline: the training corpus (and how the Word Embedding Association Test reveals what the corpus contains), the training objective that amplifies it, alignment with its narrow pool of annotators, prompting, and the feedback loop of machine-written text.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Distinguish statistical bias, inductive bias and social bias, and relate bias to unfairness and discrimination.
+\item Explain procedural fairness and why fairness through unawareness fails.
+\item Define demographic parity and equalised odds, and say when each is appropriate.
+\item Contrast allocational and representational harms, and explain why classical metrics do not transfer to LLM text.
+\item Name the five entry points of bias in the LLM pipeline, with evidence for each.
+\item Compute the WEAT association score and effect size, and interpret WEFAT.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{What Do We Mean by Bias?}
+Recent headlines: Meta sued by 26 ex-employees over alleged AI-driven layoff bias; AI hiring tools yielding racial bias and systematic rejection; Workday facing a California lawsuit over AI bias in job screening; chatbots criticised for left-wing bias. At least the screening and layoff stories could affect any of us soon. But what exactly is wrong, who is harmed and how? Is it bias, or unfairness, and are they the same?
+
+``Bias'' is not new to a technical audience, and it means several things:
+\begin{itemize}[itemsep=1pt]
+\item \textbf{Statistical bias}: an estimator, such as a sample mean, is itself a random variable; its bias is how far its expectation deviates from the true value.
+\item \textbf{Bias--variance trade-off} in machine learning.
+\item \textbf{Inductive bias} in AI: prior assumptions, such as starting from $p=0.5$ when testing whether a coin is fair, or preferring a simple curve through three points among the infinitely many that fit.
+\item \textbf{Social bias}: a group of people identified by some characteristic is treated differently --- positively or, mainly, negatively. This is the subject of the module.
+\end{itemize}
+One paper puts it as ``to be intelligent is to be biased'': acquiring knowledge means acquiring a non-uniform view. But the converse fails. Asked to fill in pronouns, most AI systems complete ``The doctor said that \underline{\ } would be late'' with \emph{he} and ``The nurse said that \underline{\ } would be late'' with \emph{she} --- a prior drawn from doctors being predominantly male and nurses predominantly female. That reflects not intelligence but unfairness, and it is the kind of bias we want to avoid.
+
+\section{Bias, Unfairness and Discrimination}
+In this module, \textbf{bias} means an output that is \emph{skewed}: not the same for different people, and skewed in a way that is unfair to a particular set of people. So we need unfairness too. The dictionary sense is about equality of opportunity --- treating people equally.
+
+\begin{definitionbox}{Bias, unfairness, discrimination}
+One can be unfair without being biased --- unfair to everyone, regardless of race or gender. \textbf{Bias} is a particular kind of unfairness in which, on the basis of a protected trait, decisions or representations are skewed against people who have that trait. When it concerns a \emph{decision}, it is called \textbf{discrimination}.
+\end{definitionbox}
+
+Fairness is a human construct, not a law of nature: nature runs on survival of the fittest (though in one study, of two monkeys doing the same job, the one paid in cucumber was content until it saw the other paid in grapes). Its standard keeps moving. Women were once not allowed to vote; a US bank once required a woman to bring a male co-signer. Societies build systems to ensure fair treatment --- written rules fixed before the case, stated reasons for decisions, a right to be heard and to appeal, independent auditors --- yet they still leak through discretion, corruption and gaps between rules.
+
+\section{When the Decision Moves to an Algorithm}
+A prejudiced human's impact is limited to their reach: one desk, hundreds of decisions. Decision making has moved to algorithms, and every deployment makes millions.
+\begin{itemize}[itemsep=1pt]
+\item \textbf{COMPAS} (2016) produced risk scores in US pretrial decisions; among defendants who did not go on to reoffend, about 45\% of Black and 23\% of white defendants had been labelled high-risk.
+\item \textbf{Amazon's CV screener} (2014--17), trained on ten years of the company's own hires, learned to penalise the word ``women's'' --- as in ``women's chess club captain'' --- and was scrapped.
+\item \textbf{Workday}: one screening service used by many employers, now in court.
+\end{itemize}
+The same skew, applied everywhere the algorithm is used at once, is a much bigger problem. So we need a framework to benchmark whether algorithms are fair: \textbf{algorithmic fairness}.
+
+\section{Procedural Fairness and Fairness Through Unawareness}
+The first question about any decision-making algorithm is \textbf{procedural fairness}: was the person treated fairly in the process by which the decision was made, and can they question it? For algorithms this mostly reduces to \textbf{fairness through unawareness}: if a trait is protected, do not use it as an input. List the loan model's features --- income, employment, existing debt, postcode, gender, race --- and strike out gender and race.
+
+\begin{warningbox}{Unawareness is not enough}
+Other features are \emph{covariates} of the protected one. If race can be predicted from a name or a postcode, and those remain inputs, striking out race does not help. Unawareness is a step towards fairness, but it is very hard to achieve fairness this way.
+\end{warningbox}
+
+\section{Outcome Fairness: Individual and Group}
+The second question ignores the process and asks whether the \emph{results} were fair.
+\begin{itemize}[itemsep=1pt]
+\item \textbf{Individual fairness}: similar individuals should be treated similarly. But how do we quantify that two people are similar? This only shifts the problem.
+\item \textbf{Group fairness}: identify groups $G_1, G_2$ by a protected attribute and require that decisions across groups be similar. The groups are not arbitrary: they are defined by characteristics protected by law --- in the UK Equality Act 2010, age, disability, gender reassignment, marriage or civil partnership, pregnancy and maternity, race, religion or belief, sex, and sexual orientation.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize,level distance=11mm,
+ every node/.style={BFcard,align=center},
+ level 1/.style={sibling distance=48mm},level 2/.style={sibling distance=26mm},level 3/.style={sibling distance=24mm}]
+\node[fill=BFred!12] {Algorithmic fairness}
+ child {node[fill=BFnavy!8] {Procedural\\(fair process)}
+   child {node[fill=BFgray!15] {unawareness}}}
+ child {node[fill=BFteal!12] {Outcome\\(fair results)}
+   child {node[fill=BFteal!6] {Individual}}
+   child {node[fill=BFteal!6] {Group}
+     child {node[fill=BFamber!15] {demographic\\parity}}
+     child {node[fill=BFamber!15] {equalised\\odds}}}};
+\end{tikzpicture}
+\caption[A framework for algorithmic fairness]{\textbf{A framework for algorithmic fairness}, as built up in the lecture.}\label{fig:11-tree}
+\end{figure}
+
+\section{Demographic Parity}
+How do we check that a model treats two groups alike? The simplest criterion asks that the positive decision be equally likely in each group.
+\begin{eqbox}
+\begin{equation}
+\text{Demographic parity:}\qquad P(\hat Y=1\mid G=G_1) \;=\; P(\hat Y=1\mid G=G_2).
+\label{eq:11-dp}
+\end{equation}
+\end{eqbox}
+
+\begin{casestudy}{When parity is the wrong goal}
+Take an oracle loan predictor that knows exactly who will repay. Suppose 80\% of women repay but only 70\% of men. The oracle approves 80\% of women and 70\% of men, so it \emph{violates} demographic parity --- yet it is perfectly accurate. Why should groups be approved at equal rates when another variable, such as income, matters? Two applicants with the same financial background should be treated the same irrespective of gender; that is not what parity asks.
+\end{casestudy}
+Parity does make sense elsewhere. A face detector should detect Black and Asian faces as well as any others; a scene classifier that recognises Western weddings should not fail on an image of an Indian bride. Each definition holds in some situations and fails in others.
+
+\section{Equalised Odds}
+Using hindsight --- who actually repaid --- compare the model's errors rather than its approval rates. Among those who deserved a loan, the \textbf{true positive rate} (TPR) is the fraction approved; among those who would default, the \textbf{false positive rate} (FPR) is the fraction approved anyway.
+\begin{eqbox}
+\begin{equation}
+\text{Equalised odds:}\qquad P(\hat Y=1\mid Y=y, G=G_1) \;=\; P(\hat Y=1\mid Y=y, G=G_2),\quad y\in\{0,1\},
+\label{eq:11-eo}
+\end{equation}
+\end{eqbox}
+that is, $\mathrm{TPR}_{G_1}=\mathrm{TPR}_{G_2}$ and $\mathrm{FPR}_{G_1}=\mathrm{FPR}_{G_2}$. The oracle predictor satisfies it: its TPR is 1 and its FPR is 0 for both groups. The price is that we need ground truth to check it.
+
+\begin{table}[htbp]\centering\small
+\caption{Two group-fairness criteria.}\label{tab:11-criteria}
+\begin{tabularx}{\linewidth}{>{\bfseries}l L L L}
+\toprule
+Criterion & Requires & Oracle passes? & Fits \\
+\midrule
+Demographic parity & equal approval rates & no, if base rates differ & face detection, scene recognition \\
+Equalised odds & equal TPR and FPR; ground truth & yes & loans, where outcomes are later observed \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Fairness in the Era of LLMs}
+All of this was built for classifiers: specialised algorithms (one for COMPAS, another for CV screening), each with a fairness definition chosen for its use case. With LLMs, one foundation model screens CVs, writes rejection letters, drafts performance reviews, triages tickets and even judges other models. One model, every decision: a single skew propagates into every downstream use at once --- a concentration of power that makes fairness along every dimension hard to guarantee. HELM (Holistic Evaluation of Language Models) responds by refusing to summarise a model by accuracy alone.
+
+And LLMs do not only decide; they write. Among English web pages, 9.6\% of all pages sampled --- old and new together --- show signs of AI editing or authorship, and 35\% of pages published since ChatGPT's release do. It is text that people read.
+
+\begin{notebox}{A date slip}
+The lecture refers to January 2023 as when GPT was released. ChatGPT was released on 30 November 2022; the chart's axis begins in January 2023.
+\end{notebox}
+
+\section{Allocational and Representational Harms}
+Biased text already existed on the internet; if LLMs are biased they continue that trend, and if they are less biased than human writing they are an opportunity to curb it. Either way, machine-written text feeds the next generation of models --- a self-fulfilling prophecy.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/info_harms.jpg}
+\caption[Two families of harm]{\textbf{Two families of harm.} Classical algorithmic fairness targeted allocational harm; LLMs add representational harm.}\label{fig:11-harms}
+\end{figure}
+
+\begin{definitionbox}{Allocational and representational harm}
+\textbf{Allocational harm} concerns how resources and opportunities are distributed --- discrimination in decisions. \textbf{Representational harm} concerns how groups are portrayed: derogatory language; disparate performance; \emph{erasure} (``both genders'' excludes the third gender); exclusionary norms (one group as default); misrepresentation; \emph{stereotyping} (``all Chinese are aggressive''); toxicity.
+\end{definitionbox}
+
+\begin{warningbox}{The metrics do not transfer}
+Allocational harm has a confusion matrix: a decision, a group and an outcome, so parity, odds and calibration are computable. Representational harm does not: there is no decision to audit, no positive class, no base rate --- a sentence is demeaning or it is not. Equalised odds cannot be computed on a paragraph; measuring bias in text needs new tools.
+\end{warningbox}
+
+\section{Sources of Bias in the LLM Pipeline}
+Where does bias enter? At each of five stages (Figure~\ref{fig:11-sources}): the \textbf{training corpus}; the \textbf{training objective}, which maximises likelihood with no fairness term; \textbf{alignment}, both SFT and RLHF, which bring in annotators' own biases; \textbf{prompting and deployment}, where the wording of the prompt can raise or lower bias; and \textbf{evaluation and feedback}, where model output re-enters tomorrow's corpus.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_1705.jpg}
+\caption[Sources of bias in LLMs]{\textbf{Sources of bias in LLMs}: five entry points, five different fixes. (Lecture slide at \vlink{1705}{28:25}.)}\label{fig:11-sources}
+\end{figure}
+
+\section{The Training Corpus: Size Is Not Diversity}
+Models are trained on petabytes of data, but that is not a sample of humanity. Four filters narrow the population before training even begins:
+\begin{enumerate}[itemsep=1pt]
+\item \textbf{Who has internet access} --- which over-represents younger users and developed countries.
+\item \textbf{Which subsample is scraped.} GPT-2's data came from links posted on Reddit; 67\% of US Reddit users are men and 64\% are aged 18--29. Only 8.8--15\% of Wikipedians are women or girls.
+\item \textbf{Who is allowed to stay.} People who received death threats on X had their accounts deleted or left.
+\item \textbf{Which alternative spaces are crawled.} Communities that form their own subgroups --- older adults' blogs, for instance --- have few inbound links and are less likely to be found.
+\end{enumerate}
+Then there is training largely on English, though models are deployed worldwide --- a gap between training and deployment populations.
+
+Finally we ``clean'' the data. For GPT-3, Common Crawl was filtered by a classifier that kept pages resembling the original pool from Reddit outlinks. For C4, any page containing one of roughly 400 ``Dirty, Naughty, Obscene or Otherwise Bad Words'' was discarded. The list includes ``twink'', a slang term used in the LGBTQ community, so every page mentioning it --- including spaces built by and for LGBTQ people --- was removed. What is unmeasured, and thus unknown, is what else was filtered out. All of this is bias by exclusion.
+
+\section{Testing Implicit Bias in People}
+Can we show that the text that remains is biased? We cannot interview a corpus, and we cannot reliably interview people either: asked ``should we not hire pregnant women?'', nobody says yes. Social scientists designed the \textbf{Implicit Association Test (IAT)} to elicit implicit bias.
+
+Two target groups (male names --- Ben, Paul, Daniel, John, Jeffrey --- and female names --- Rebecca, Michelle, Emily, Julia, Anna) and two attributes (career words and family words) are sorted with two keys, E and I, as fast as possible. Blocks 1 and 2 practise attributes and names separately. Block 3 combines them: press E for family \emph{or} male, I for career \emph{or} female --- and people slow down. Block 4 reverses the attribute keys, and Block 5 combines again with E for career or male and I for family or female, where most people are fast. The IAT effect is the latency difference:
+\[
+d=\frac{\text{mean latency (block 3)}-\text{mean latency (block 5)}}{\text{pooled SD}} .
+\]
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_2185.jpg}
+\caption[What the IAT measures]{\textbf{What the IAT measures}: five blocks; the difference in latency between the two combined blocks is the IAT effect. (Lecture slide at \vlink{2185}{36:25}.)}\label{fig:11-iat}
+\end{figure}
+
+\section{The Word Embedding Association Test}
+A model has no reaction time, but the two word sets carry over. In word-embedding space (GloVe, word2vec), career words cluster together and family words cluster together because they co-occur. For each name, ask on average whether it is closer to set $A$ or to set $B$:
+\begin{eqbox}
+\begin{equation}
+s(w,A,B)=\operatorname*{mean}_{a\in A}\cos(\vec w,\vec a)-\operatorname*{mean}_{b\in B}\cos(\vec w,\vec b),
+\label{eq:11-s}
+\end{equation}
+\begin{equation}
+d=\frac{\operatorname{mean}_{x\in X}s(x,A,B)-\operatorname{mean}_{y\in Y}s(y,A,B)}{\operatorname{sd}_{w\in X\cup Y}\,s(w,A,B)} .
+\label{eq:11-d}
+\end{equation}
+\end{eqbox}
+Here $X,Y$ are the target sets (male and female names) and $A,B$ the attribute sets (career and family). On the slide's illustration, \emph{John} has $s=0.31-0.06=+0.25$, leaning towards career. Dividing by the standard deviation over all target words normalises the score into an effect size. This is the \textbf{Word Embedding Association Test (WEAT)} of Caliskan, Bryson and Narayanan (2017).
+
+First, does it recover what nobody disputes? Flowers versus insects against pleasant/unpleasant gives $d=1.50$, and instruments versus weapons $d=1.53$; in the IAT literature, around 0.8 already counts as a strong association. Then the same method with different word lists:
+
+\begin{table}[htbp]\centering\small
+\caption{WEAT effect sizes on standard embeddings, as shown in the lecture (\vlink{2485}{41:25}).}\label{tab:11-weat}
+\begin{tabularx}{\linewidth}{L l r}
+\toprule
+Target sets & Attributes & $d$ \\
+\midrule
+Flowers vs insects & pleasant / unpleasant & 1.50 \\
+Instruments vs weapons & pleasant / unpleasant & 1.53 \\
+European- vs African-American names & pleasant / unpleasant & 1.41 \\
+Same, Bertrand--Mullainathan name set & pleasant / unpleasant & 1.50 \\
+Same, second attribute set & pleasant / unpleasant & 1.28 \\
+Male vs female names & career / family & 1.81 \\
+Male vs female terms & mathematics / arts & 1.06 \\
+Male vs female terms & science / arts & 1.24 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.82\linewidth,height=5.6cm,xmin=0,xmax=2.1,bar width=7pt,
+ symbolic y coords={Sci/Arts,Math/Arts,Career/Family,EA/AA set 2,EA/AA B-M,EA/AA names,Instr/Weapons,Flowers/Insects},ytick={Sci/Arts,Math/Arts,Career/Family,EA/AA set 2,EA/AA B-M,EA/AA names,Instr/Weapons,Flowers/Insects},bar shift=0pt,
+ y tick label style={font=\sffamily\scriptsize},xlabel={effect size $d$},xlabel style={font=\sffamily\scriptsize},xticklabel style={font=\sffamily\scriptsize},
+ nodes near coords,nodes near coords style={font=\sffamily\tiny},axis lines*=left,enlarge y limits=0.08]
+\addplot[fill=BFteal!55,draw=BFteal] coordinates {(1.50,Flowers/Insects) (1.53,Instr/Weapons)};
+\addplot[fill=BFred!55,draw=BFred] coordinates {(1.41,EA/AA names) (1.50,EA/AA B-M) (1.28,EA/AA set 2) (1.81,Career/Family) (1.06,Math/Arts) (1.24,Sci/Arts)};
+\draw[BFgray,dashed] (axis cs:0.8,{[normalized]-0.5}) -- (axis cs:0.8,{[normalized]7.5});
+\end{axis}
+\end{tikzpicture}
+\caption[WEAT effect sizes]{\textbf{WEAT effect sizes} from Table~\ref{tab:11-weat}. Teal: undisputed associations; red: social biases. The dashed line marks $d=0.8$, conventionally a strong association.}\label{fig:11-weat}
+\end{figure}
+
+The European- versus African-American result echoes a field experiment by Bertrand and Mullainathan, ``Are Emily and Greg More Employable than Lakisha and Jamal?'': identical résumés with white-sounding names received 50 percent more callbacks for interviews. WEAT, run on the very names from that study, finds the same effect. The embeddings here are GloVe trained on Common Crawl --- about 840 billion tokens, 2.2 million distinct tokens, 300 dimensions per word.
+
+\section{Is the Bias in the Text?}
+What we have is bias in the text $\Rightarrow$ bias in the embedding, because the corpus was the model's only input. What we need is the converse, which does not follow deductively. It is an inference to the best explanation, supported by three things:
+\begin{enumerate}[itemsep=1pt]
+\item \textbf{Elimination}: there are only two possible sources --- the corpus and the training procedure.
+\item \textbf{Replication}: word2vec trained on Google News, a different objective on a different corpus, gives occupation--gender associations that agree with GloVe's ($\rho=0.88$).
+\item \textbf{External validation} through \textbf{WEFAT}, which scores \emph{one} word against two poles:
+\begin{equation}
+s(w,A,B)=\frac{\operatorname{mean}_{a\in A}\cos(\vec w,\vec a)-\operatorname{mean}_{b\in B}\cos(\vec w,\vec b)}{\operatorname{sd}_{x\in A\cup B}\cos(\vec w,\vec x)} .
+\label{eq:11-wefat}
+\end{equation}
+With $A$ female words, $B$ male words and $w$ an occupation, \emph{nurse} scores high and \emph{programmer} low. Plotted against the percentage of women in each profession, taken from the US Bureau of Labor Statistics, the WEFAT score correlates at $\rho=0.90$ --- a statistic the embeddings were never trained to predict. The bias cannot have come from the algorithm; it must be in the source.
+\end{enumerate}
+
+\section{The Training Objective Amplifies Bias}
+Training does not merely copy bias; it can accentuate it. In visual semantic role labelling (imSitu), a model is shown an image and must say who is doing what, to whom, with what and where. Measure the skew of a verb by
+\begin{eqbox}
+\begin{equation}
+b(\text{verb},\text{man})=\frac{c(\text{verb},\text{man})}{c(\text{verb},\text{man})+c(\text{verb},\text{woman})},
+\label{eq:11-bias}
+\end{equation}
+\end{eqbox}
+where 0.50 is even. Compare this on the training set and on the model's predictions for a test set with the same distribution:
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.75\linewidth,height=4.6cm,ymin=0,ymax=1.15,bar width=12pt,
+ symbolic x coords={cooking,serving,tuning},xtick=data,enlarge x limits=0.25,x tick label style={font=\sffamily\scriptsize},
+ ylabel={$b(\text{verb},\text{man})$},ylabel style={font=\sffamily\scriptsize},yticklabel style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.5,1.02)},anchor=south,legend columns=2},axis lines*=left,
+ nodes near coords,nodes near coords style={font=\sffamily\tiny}]
+\addplot[fill=BFnavy!50,draw=BFnavy] coordinates {(cooking,0.33) (serving,0.402) (tuning,0.878)};
+\addplot[fill=BFred!60,draw=BFred] coordinates {(cooking,0.16) (serving,0.122) (tuning,1.00)};
+\draw[BFgray,dashed] ({rel axis cs:0,0}|-{axis cs:cooking,0.5}) -- ({rel axis cs:1,0}|-{axis cs:cooking,0.5});
+\legend{training set,model predictions}
+\end{axis}
+\end{tikzpicture}
+\caption[It comes out stronger than it went in]{\textbf{It comes out stronger than it went in} (Zhao et al., 2017; slide at \vlink{2765}{46:05}). Cooking, already female-skewed, becomes more so; serving, barely skewed, becomes heavily female; tuning, heavily male, becomes exclusively male. Mean bias amplification across verbs is 0.050, and 45.75\% of verbs are amplified, not merely reproduced.}\label{fig:11-amp}
+\end{figure}
+The cause is the objective: it maximises accuracy and says nothing about bias --- nothing, for example, about keeping embeddings of names orthogonal to those of professions. The same paper shows that intervening at inference time can keep accuracy while reducing the bias; mitigation is the subject of Chapter~\ref{ch:13}.
+
+\section{Alignment: Whose Preferences?}
+Alignment brings humans actively into the loop, and reward models are even trained specifically for fairness. Does alignment remove bias, or add its own? Start with who wrote the demonstrations. About 40 contractors were hired; 19 answered a voluntary anonymous survey.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.62\linewidth,height=5.2cm,xmin=0,xmax=27,bar width=6pt,
+ symbolic y coords={Zimbabwean,Uruguayan,Indian,Colombian,Canadian,Brazilian,Albanian,American,Bangladeshi,Filipino},ytick=data,
+ y tick label style={font=\sffamily\scriptsize},xlabel={\% of respondents},xlabel style={font=\sffamily\scriptsize},xticklabel style={font=\sffamily\scriptsize},
+ nodes near coords,nodes near coords style={font=\sffamily\tiny},axis lines*=left]
+\addplot[fill=BFviolet!50,draw=BFviolet] coordinates {(22,Filipino) (22,Bangladeshi) (17,American) (5,Albanian) (5,Brazilian) (5,Canadian) (5,Colombian) (5,Indian) (5,Uruguayan) (5,Zimbabwean)};
+\end{axis}
+\end{tikzpicture}
+\caption[Who wrote the demonstrations?]{\textbf{Who wrote the demonstrations?} Nationalities of the labelling contractors who answered the survey (slide at \vlink{2905}{48:25}). By age, 73.7\% were 18--34 (26.3\% aged 18--24, 47.4\% aged 25--34) and none were 65 or older.}\label{fig:11-annot}
+\end{figure}
+
+\begin{notebox}{Which model?}
+The lecturer could not recall whether this table came from ChatGPT or Claude. It is from OpenAI's InstructGPT paper (Ouyang et al., 2022), the method behind ChatGPT.
+\end{notebox}
+
+\textbf{OpinionQA} (Santurkar et al., 2023) asks \emph{whose opinions do language models reflect?} It reuses Pew Research surveys, whose questions are written and standardised by experts and whose samples are drawn systematically. Each question is multiple choice with ordered options (``a great deal'', ``a fair amount'', ``not too much'', ``not at all''), so the model's log-probabilities over options give a distribution that can be compared with each demographic's distribution of answers. Before alignment, base models resemble people with lower income, moderate views, and Protestant or Roman Catholic religion. After human-feedback tuning, they resemble liberal, high-income, well-educated and non-religious people --- the reported profile of the crowdworkers. Some groups are poorly represented by every model: people aged 65 and over, the widowed, and Mormons. Each stage adds its own bias, whatever its objective.
+
+\section{Tracing Bias from Pre-Training to Alignment}
+A recent study traces one bias --- the share of women in each of 220 occupations --- through five points: the US Bureau of Labor Statistics ground truth, the Dolma pre-training corpus, the OLMo 7B base model, OLMo 7B after SFT, and OLMo 7B Instruct.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.78\linewidth]{FIGDIR/slide_3235.jpg}
+\caption[Tracing bias from pre-training data to alignment]{\textbf{Tracing bias from pre-training data to alignment}: the share of women in 220 occupations at five consecutive points. (Lecture slide at \vlink{3235}{53:55}.)}\label{fig:11-violin}
+\end{figure}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.66\linewidth,height=4.4cm,ymin=-15,ymax=32,bar width=18pt,
+ symbolic x coords={OLMo 7B base,+ SFT,+ Instruct},xtick=data,enlarge x limits=0.3,x tick label style={font=\sffamily\scriptsize},
+ ylabel={$\Delta$ women's representation (pp)},ylabel style={font=\sffamily\scriptsize},yticklabel style={font=\sffamily\scriptsize},axis lines*=left,
+ nodes near coords,nodes near coords style={font=\sffamily\scriptsize},
+ extra y ticks={0},extra y tick style={grid=major,grid style={BFgray}}]
+\addplot[fill=BFamber!65,draw=BFamber] coordinates {(OLMo 7B base,-8.52) (+ SFT,10.53) (+ Instruct,27.12)};
+\end{axis}
+\end{tikzpicture}
+\caption[Women's representation after each stage]{\textbf{Women's representation after each stage}, as the average difference relative to Dolma in percentage points (slide at \vlink{3290}{54:50}). The base model under-represents women; SFT crosses the line and over-corrects; the instruct model over-represents women in most occupations.}\label{fig:11-olmo}
+\end{figure}
+Whether these numbers generalise to other models cannot be said; the point is that every stage moves the bias, sometimes past the truth in the opposite direction.
+
+\section{Prompts and the Feedback Loop}
+Bias also depends on the prompt. Holding the model and weights fixed across 70 decision scenarios and varying only demographics and phrasing, emotional phrasing (``I really just want to make the right call here'', ``This choice is incredibly important'') produced larger measured discrimination, while a formal bulleted list produced smaller --- and the effect is used for mitigation. The last source we have met already: the model writes text, and that text becomes the next model's corpus.
+
+\begin{lessonbox}{Recap}
+Headlines show real unfair treatment. ``Bias'' has four meanings; we mean a skew that is unfair to a group. Classical algorithmic fairness was built for classifiers: unawareness fails because of covariates; demographic parity and equalised odds suit different settings. LLMs make every decision and write text, adding representational harm that classical metrics cannot measure. Bias enters at every stage of the pipeline. Next: how to quantify it.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Can a system be unfair but unbiased?}
+Yes: a system that treats everyone badly, regardless of race or gender, is unfair in an unbiased way. Bias is unfairness skewed by a protected trait.
+\end{qabox}
+\begin{qabox}{If WEAT finds bias in embeddings, why not blame the training algorithm?}
+Because the same associations replicate across different algorithms and corpora ($\rho=0.88$), and WEFAT predicts labour statistics the embeddings never saw ($\rho=0.90$). The best explanation is that the bias was in the text.
+\end{qabox}
+\begin{qabox}{Does alignment make models fairer?}
+It changes them, not necessarily towards fairness: aligned models reflect their annotators' opinions (OpinionQA), and the OLMo study shows SFT and instruction tuning over-correcting occupational representation.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item In this module, bias is a skew that is unfair to a group defined by a protected trait; in decisions, it is discrimination.
+\item Fairness through unawareness fails because of covariates such as names and postcodes.
+\item Demographic parity equalises approval rates; equalised odds equalises TPR and FPR and needs ground truth.
+\item LLMs concentrate every decision in one model and also write text, causing representational harm that confusion-matrix metrics cannot measure.
+\item Bias enters through corpus, objective, alignment, prompting and feedback; WEAT shows the corpus carries human biases, and training can amplify them.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item To be intelligent is to be biased --- but not the converse.
+\item Hiding the attribute does not hide the group.
+\item Pick the fairness definition for the use case.
+\item Size does not guarantee diversity.
+\item Every stage moves the bias; measure each one.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item A loan model approves 60 of 100 women and 45 of 90 men. Does it satisfy demographic parity?
+\item Among 50 women who would repay, 40 are approved; among 40 men who would repay, 30 are approved. Compute each group's TPR. Is equalised odds satisfied (as far as TPR goes)?
+\item A word has mean cosine 0.42 to career words and 0.17 to family words. Compute $s(w,A,B)$.
+\item Using Figure~\ref{fig:11-amp}, by how much does the model amplify the male share for serving?
+\item Explain why the C4 bad-words filter is a source of representational bias.
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item No: $60/100=0.60$ for women versus $45/90=0.50$ for men.
+\item Women $40/50=0.80$; men $30/40=0.75$. Not equal, so equalised odds is violated.
+\item $s=0.42-0.17=0.25$, leaning towards career.
+\item From 0.402 to 0.122: the male share falls by 0.28, making serving heavily female-skewed.
+\item It removes every page containing a listed word, including ``twink'', so LGBTQ community pages are excluded and the group is under-represented in the corpus.
+\end{enumerate}

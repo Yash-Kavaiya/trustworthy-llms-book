@@ -1,0 +1,280 @@
+\documentclass[10pt,twoside,openany]{book}
+\usepackage[paperwidth=7.5in,paperheight=9.75in,inner=0.85in,outer=0.7in,top=0.85in,bottom=0.85in,headsep=0.22in,footskip=0.42in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.92]{newtxtext}\usepackage{newtxmath}
+\usepackage[scale=0.84]{sourcecodepro}
+\usepackage[expansion=false]{microtype}
+\usepackage[dvipsnames]{xcolor}
+\usepackage{colortbl}
+\definecolor{BFnavy}{HTML}{12305A}\definecolor{BFteal}{HTML}{0F8B8D}\definecolor{BFamber}{HTML}{D98E04}
+\definecolor{BFblue}{HTML}{2B6CB0}\definecolor{BFred}{HTML}{C0392B}\definecolor{BFgreen}{HTML}{2F855A}
+\definecolor{BFviolet}{HTML}{6B46C1}\definecolor{BFgray}{HTML}{5A6270}
+\usepackage{graphicx,eso-pic,adjustbox}
+\usepackage{tikz}\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,shadows}
+\usepackage{pgfplots}\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.17}
+\usepackage{booktabs,tabularx,longtable,array}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\usepackage[font=small,labelfont={bf,sf,color=BFteal},textfont=sf,skip=6pt,justification=raggedright,singlelinecheck=false]{caption}
+\usepackage{enumitem}\setlist{itemsep=2pt,topsep=4pt}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec,titletoc}\usepackage{needspace}\usepackage{hyphenat}
+\usepackage{fancyhdr}
+\usepackage{fontawesome5}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,frame=l,framerule=2pt,rulecolor=\color{BFteal},backgroundcolor=\color{BFteal!5},xleftmargin=8pt,columns=fullflexible,keepspaces=true}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{colorlinks=true,linkcolor=BFnavy,urlcolor=BFblue,pdfauthor={Yash Kavaiya},pdftitle={Trustworthy LLMs --- The Complete Course}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt plus 1pt}
+\raggedbottom
+\renewcommand{\topfraction}{0.9}\renewcommand{\bottomfraction}{0.6}\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}\setcounter{topnumber}{3}\setcounter{totalnumber}{4}
+\setlength{\textfloatsep}{12pt plus 2pt minus 2pt}\setlength{\floatsep}{10pt plus 2pt}\setlength{\intextsep}{10pt plus 2pt}
+
+% ---- headings
+\newcommand{\BFchapterhead}[1]{\begin{tikzpicture}[baseline=(b.north)]
+ \node[fill=BFteal,rounded corners=6pt,text=white,font=\sffamily\bfseries\fontsize{30}{30}\selectfont,minimum width=1.55cm,minimum height=1.55cm] (b) {\thechapter};
+ \node[anchor=west,text width=\dimexpr\linewidth-2.3cm\relax,font=\sffamily\bfseries\fontsize{20}{24}\selectfont,text=BFnavy,align=left] at ([xshift=0.45cm]b.east) {\nohyphens{#1}};
+\end{tikzpicture}\par\vspace{6pt}{\color{BFteal}\rule{\linewidth}{1.2pt}}}
+\titleformat{\chapter}[block]{\normalfont}{}{0pt}{\BFchapterhead}
+\titleformat{name=\chapter,numberless}[block]{\sffamily\bfseries\fontsize{22}{26}\selectfont\color{BFnavy}}{}{0pt}{}[\vspace{4pt}{\color{BFteal}\titlerule[1.2pt]}]
+\titlespacing*{\chapter}{0pt}{0pt}{16pt}
+\titleformat{\section}{\needspace{5\baselineskip}\sffamily\Large\bfseries\color{BFnavy}}{\color{BFteal}\thesection}{0.6em}{}
+\titleformat{\subsection}{\needspace{5\baselineskip}\sffamily\large\bfseries\color{BFnavy}}{\color{BFteal}\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\sffamily\normalsize\bfseries\color{BFnavy}}{}{0pt}{}
+\titlespacing*{\section}{0pt}{14pt plus 3pt}{5pt}
+\titlespacing*{\subsection}{0pt}{10pt plus 2pt}{3pt}
+\titleformat{\part}[display]{\centering\sffamily}{\large\color{BFteal}\MakeUppercase{\partname}\ \thepart}{12pt}{\Huge\bfseries\color{BFnavy}}[\vspace{8pt}{\color{BFteal}\rule{4cm}{1pt}}]
+
+% ---- running header / footer: chapter name / Yash Kavaiya
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\chaptermark}[1]{\markboth{\ifnum\value{chapter}>0 Chapter~\thechapter.\ \fi#1}{}}
+\fancyhead[LE,RO]{\sffamily\footnotesize\color{BFgray}\nouppercase{\leftmark}}
+\fancyfoot[C]{\sffamily\footnotesize\color{BFgray}Yash Kavaiya}
+\fancyfoot[LE,RO]{\sffamily\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.4pt}\renewcommand{\footrulewidth}{0pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\sffamily\footnotesize\color{BFgray}Yash Kavaiya}\fancyfoot[LE,RO]{\sffamily\footnotesize\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+% ---- callouts (left accent bar, colour = signal)
+\newcommand{\BFmakebox}[3]{\newtcolorbox{#1}[1]{enhanced,breakable,colback=#2!6,colframe=#2,boxrule=0pt,leftrule=3pt,arc=0pt,outer arc=0pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt,fontupper=\small,before skip=9pt,after skip=9pt,
+  before upper={{\sffamily\bfseries\color{#2}#3\ ##1.}\ }}}
+\BFmakebox{definitionbox}{BFteal}{\faBookOpen\ Definition ---}
+\BFmakebox{tipbox}{BFblue}{\faLightbulb[regular]\ Pro tip ---}
+\BFmakebox{warningbox}{BFred}{\faExclamationTriangle\ Watch out ---}
+\BFmakebox{lessonbox}{BFgreen}{\faCheckCircle[regular]\ Lesson ---}
+\BFmakebox{notebox}{BFamber}{\faStickyNote[regular]\ Note ---}
+\newtcolorbox{qabox}[1]{enhanced,breakable,colback=BFviolet!5,colframe=BFviolet,boxrule=0pt,leftrule=3pt,arc=0pt,outer arc=0pt,left=8pt,right=8pt,top=5pt,bottom=5pt,fontupper=\small,
+  before upper={{\sffamily\bfseries\color{BFviolet}\faQuestionCircle[regular]\ Q.\ #1}\par\smallskip{\sffamily\bfseries\color{BFviolet}A.}\ },before skip=7pt,after skip=7pt}
+\newtcolorbox{BFoverview}{enhanced,colback=BFnavy!4,colframe=BFnavy!4,arc=2pt,left=10pt,right=10pt,top=7pt,bottom=7pt,fontupper=\itshape,before skip=4pt,after skip=8pt}
+\newtcolorbox{objectivesbox}{enhanced,breakable,colback=white,colframe=BFteal,boxrule=0.8pt,arc=3pt,left=8pt,right=8pt,top=6pt,bottom=6pt,fontupper=\small,
+  title={\sffamily\bfseries\faBullseye\ \ Learning objectives},coltitle=white,colbacktitle=BFteal,attach boxed title to top left={xshift=8pt,yshift=-8pt},boxed title style={arc=2pt,boxrule=0pt},top=12pt}
+\newtcolorbox{videobox}[1]{enhanced,breakable,colback=BFgray!5,colframe=BFgray!40,boxrule=0.6pt,arc=3pt,left=8pt,right=8pt,top=12pt,bottom=6pt,fontupper=\small,
+  title={\sffamily\bfseries\faYoutube\ \ In the lecture: #1},coltitle=white,colbacktitle=BFgray,attach boxed title to top left={xshift=8pt,yshift=-8pt},boxed title style={arc=2pt,boxrule=0pt}}
+\newtcolorbox{casestudy}[1]{enhanced,breakable,colback=BFamber!5,colframe=BFamber,boxrule=0.8pt,arc=3pt,left=9pt,right=9pt,top=12pt,bottom=7pt,fontupper=\small,
+  title={\sffamily\bfseries\faSearch\ \ Case study: #1},coltitle=white,colbacktitle=BFamber,attach boxed title to top left={xshift=8pt,yshift=-8pt},boxed title style={arc=2pt,boxrule=0pt},before skip=10pt,after skip=10pt}
+\newtcolorbox{goldenrules}{enhanced,breakable,colback=BFnavy!3,colframe=BFnavy,boxrule=1pt,arc=3pt,left=10pt,right=10pt,top=14pt,bottom=8pt,fontupper=\small,
+  title={\sffamily\bfseries\faStar\ \ Golden Rules --- Chapter Cheat Sheet},coltitle=white,colbacktitle=BFnavy,attach boxed title to top center={yshift=-9pt},boxed title style={arc=3pt,boxrule=0pt},before skip=12pt,after skip=10pt}
+
+% ---- TikZ infographic styles
+\tikzset{BFcard/.style={rectangle,rounded corners=5pt,line width=0.9pt,align=center,font=\sffamily\small,minimum height=1.25cm,inner sep=6pt,drop shadow={opacity=0.12,shadow xshift=1pt,shadow yshift=-1pt}},
+ BFlayer/.style={rectangle,rounded corners=4pt,line width=0.9pt,align=center,font=\sffamily\small,minimum height=0.78cm},
+ BFarrow/.style={-{Stealth[length=7pt,width=6pt]},line width=1.1pt,color=BFgray},
+ BFline/.style={line width=1pt},
+ BFedge/.style={font=\sffamily\scriptsize,text=BFgray,fill=white,inner sep=1.5pt}}
+
+% Unicode that LLM prose may contain
+\DeclareUnicodeCharacter{20B9}{\text{Rs.}\,}
+\DeclareUnicodeCharacter{00B0}{\ensuremath{^\circ}}
+\DeclareUnicodeCharacter{2192}{\ensuremath{\rightarrow}}
+\DeclareUnicodeCharacter{2190}{\ensuremath{\leftarrow}}
+\DeclareUnicodeCharacter{2248}{\ensuremath{\approx}}
+\DeclareUnicodeCharacter{2264}{\ensuremath{\le}}
+\DeclareUnicodeCharacter{2265}{\ensuremath{\ge}}
+\DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}
+\DeclareUnicodeCharacter{2713}{\checkmark}
+\DeclareUnicodeCharacter{2717}{\ensuremath{\times}}
+\DeclareUnicodeCharacter{2022}{\textbullet}
+\DeclareUnicodeCharacter{00A0}{~}
+\DeclareUnicodeCharacter{200B}{}
+\DeclareUnicodeCharacter{FE0F}{}
+
+% ---- this book
+\usepackage{bm}
+\DeclareUnicodeCharacter{2014}{---}
+\DeclareUnicodeCharacter{2013}{--}
+\DeclareUnicodeCharacter{2019}{'}
+\DeclareUnicodeCharacter{201C}{``}
+\DeclareUnicodeCharacter{201D}{''}
+\setlength{\emergencystretch}{3em}
+\newtcolorbox{eqbox}{enhanced,colback=BFblue!4,colframe=BFblue!40,boxrule=0.5pt,arc=2pt,left=8pt,right=8pt,top=2pt,bottom=4pt,before skip=8pt,after skip=8pt}
+\newcommand{\vlink}[2]{\href{https://youtu.be/\BFvid?t=#1}{\texttt{#2}}}
+\newcommand{\BFvid}{}
+
+\begin{document}
+\frontmatter
+\begin{titlepage}
+\AddToShipoutPictureBG*{\put(0,0){\includegraphics[width=\paperwidth,height=\paperheight]{cover.png}}}
+\null
+\end{titlepage}
+\begin{titlepage}\centering\sffamily
+\vspace*{2.2cm}
+{\fontsize{32}{36}\selectfont\bfseries\color{BFnavy} Trustworthy LLMs\par}\vspace{8pt}
+{\Large\color{BFteal}\bfseries The Complete Course\par}\vspace{14pt}
+{\normalsize\color{BFgray} Privacy, security and robustness, bias and fairness, watermarking,\\ uncertainty, hallucination and interpretability of large language models\par}\vspace{22pt}
+\begin{tikzpicture}[tag/.style={rounded corners=3pt,fill=#1!12,draw=#1,text=#1,font=\sffamily\bfseries\small,minimum width=2.2cm,minimum height=0.8cm}]
+\node[tag=BFteal] at (0,0) {Measure}; \node[tag=BFblue] at (2.7,0) {Attack}; \node[tag=BFamber] at (5.4,0) {Defend}; \node[tag=BFviolet] at (8.1,0) {Explain};
+\end{tikzpicture}\par\vspace{10pt}
+{\small\color{BFgray} How to tell when a language model can be trusted, how it fails, and what we can do about it\par}
+\vfill
+{\Large\bfseries Yash Kavaiya\par}\vspace{1.4cm}
+{\footnotesize\color{BFgray} A study book based on the public lecture series ``Trustworthy LLMs''\\ by the LCS2 group, Indian Institute of Technology Delhi\\ \url{https://www.youtube.com/playlist?list=PLLag4LsaGPVI}\par}
+\end{titlepage}
+\thispagestyle{empty}
+{\small\null\vfill
+\textbf{Trustworthy LLMs --- The Complete Course}\par
+Written by Yash Kavaiya.\par\medskip
+This is an independent study book derived from the public video lectures of the course \emph{Trustworthy LLMs}, offered by the Laboratory for Computational Social Systems (LCS2) at the Indian Institute of Technology Delhi and published on the LCS2 YouTube channel (\url{https://www.youtube.com/playlist?list=PLLag4LsaGPVI}). The lecture content, the research it surveys and the slides reproduced in this book belong to their original authors and instructors. Any errors introduced in turning the spoken lectures into a book are the author's.\par\medskip
+Typeset with \LaTeX{} (TeX Gyre Termes and Heros). Diagrams drawn with TikZ and PGFPlots.\par}
+\clearpage
+\chapter*{About This Book}\markboth{About This Book}{}
+Large language models now draft legal notes, answer patients' questions, write code and act as agents on our behalf. Whether they are \emph{accurate} is only part of the story; the harder question is whether they can be \emph{trusted}. Can a model leak the private data it was trained on? Can an attacker talk it out of its safety training? Does it treat different groups of people fairly? Can we tell machine-written text from human text? Does the model know when it does not know, and why does it make things up? And when it does something, can we look inside and find out why?
+
+This book follows the course \textbf{Trustworthy LLMs} from the \textbf{LCS2} group at \textbf{IIT Delhi} lecture by lecture, and organises it into nine parts: the foundations of language models and Transformers, privacy, security and robustness, bias and fairness, watermarking, uncertainty, hallucination, interpretability, and a closing wrap-up.
+
+\section*{Credits}
+The course and every idea taught in it come from its instructors. As introduced in the course trailer, the instructors are \textbf{Tanmoy Chakraborty} (IIT Delhi), who leads the course, \textbf{Mausam} (IIT Delhi), \textbf{Sourish Dasgupta} (DA-IICT), and \textbf{Dinesh Raghu}, \textbf{Gaurav Pandey} and \textbf{Yatin Nandwani} (IBM Research). The causal-abstraction lecture (Lec~27, Chapter~26) is given by \textbf{Anwoy Chatterjee}, a PhD student in LCS2. Each chapter names the lecture it is built from and links back to it. The research papers the lectures discuss are credited to their authors in the text wherever the lecture names them. This book is a study companion and does not replace the lectures; watch them.
+
+\section*{What is in the playlist, and what is not}
+The playlist contains a short course trailer and the lectures \textbf{Lec~01--09 and Lec~11--28}. \textbf{Lecture~10} (the second Security and Robustness lecture) and \textbf{Lecture~29} were not in the public playlist when this book was written, so they are not covered. Chapter~0 is the trailer; Chapters~1--9 are Lectures~1--9, and Chapters~10--27 are Lectures~11--28, with one exception. The playlist places Lec~26 before Lec~25, and their content agrees with that order: Lec~26 (titled ``Circuits in LLMs'') introduces itself as the second interpretability lecture and covers lenses, patching and the residual stream, while Lec~25 (titled ``Interpretability -- II'') opens with a ``Part~3'' slide and covers circuits. This book follows the content, so Chapter~24 is Lec~26 and Chapter~25 is Lec~25, and the chapter titles describe what each lecture actually teaches.
+
+\section*{How each chapter is organised}
+\begin{itemize}
+\item An \textbf{overview}, \textbf{learning objectives} and an \textbf{In the lecture} box whose timestamps open the source video where each section's material begins.
+\item \textbf{Teaching sections} with \textbf{bold key terms}, equations set in full, TikZ diagrams, comparison tables, charts drawn only from numbers stated in the lecture, illustrations and selected lecture slides.
+\item \textbf{Questions and answers} in the style of an exam or interview, \textbf{key takeaways}, a \textbf{Golden Rules} cheat sheet and \textbf{exercises with solutions}.
+\end{itemize}
+\section*{Reading the callouts}
+\begin{definitionbox}{Term}A term being pinned down, or the load-bearing idea of a section.\end{definitionbox}
+\begin{tipbox}{Insight}A framing, mental model or piece of practical advice worth carrying forward.\end{tipbox}
+\begin{warningbox}{Trap}A common mistake, a failure mode or an attack surface.\end{warningbox}
+\begin{lessonbox}{Result}The conclusion drawn from an example or experiment.\end{lessonbox}
+\begin{notebox}{Aside}Context, history or a pointer to the literature.\end{notebox}
+\begin{qabox}{A question an examiner would ask}The answer, grounded in the lecture.\end{qabox}
+
+\section*{Sources and caption notes}
+Every chapter was written from the \emph{full} transcript of its lecture, read from start to finish with nothing sampled. The lectures are delivered in English; none has human-written subtitles, so the transcripts are YouTube's \textbf{automatic English captions} of the original audio. Automatic captions mishear names and technical terms (an instructor's name, a model name, a paper title), so names were checked against the slides on screen, and equations were checked against the slides rather than the spoken words. Numbers quoted in the text were checked against the transcript; where the captions and the slide disagreed, the slide was preferred. Slides are reproduced with the lecturer's webcam inset and the institutional footer removed.
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}rllLr@{}}\toprule
+\textbf{Ch.} & \textbf{Lecture} & \textbf{Length} & \textbf{Transcript source} & \textbf{Slides}\\\midrule
+0 & Intro & 6:17 & YouTube automatic English captions & 0 \\
+1 & Lec 01 & 57:26 & YouTube automatic English captions & 1 \\
+2 & Lec 02 & 1:22:46 & YouTube automatic English captions & 3 \\
+3 & Lec 03 & 1:06:37 & YouTube automatic English captions & 3 \\
+4 & Lec 04 & 1:19:38 & YouTube automatic English captions & 4 \\
+5 & Lec 05 & 1:04:43 & YouTube automatic English captions & 2 \\
+6 & Lec 06 & 1:04:05 & YouTube automatic English captions & 2 \\
+7 & Lec 07 & 1:37:18 & YouTube automatic English captions & 3 \\
+8 & Lec 08 & 58:24 & YouTube automatic English captions & 1 \\
+9 & Lec 09 & 1:01:34 & YouTube automatic English captions & 2 \\
+10 & Lec 11 & 1:12:56 & YouTube automatic English captions & 3 \\
+11 & Lec 12 & 58:09 & YouTube automatic English captions & 3 \\
+12 & Lec 13 & 1:07:10 & YouTube automatic English captions & 2 \\
+13 & Lec 14 & 1:14:08 & YouTube automatic English captions & 2 \\
+14 & Lec 15 & 1:20:58 & YouTube automatic English captions & 3 \\
+15 & Lec 16 & 1:14:57 & YouTube automatic English captions & 2 \\
+16 & Lec 17 & 1:02:01 & YouTube automatic English captions & 3 \\
+17 & Lec 18 & 1:06:57 & YouTube automatic English captions & 3 \\
+18 & Lec 19 & 1:15:38 & YouTube automatic English captions & 3 \\
+19 & Lec 20 & 1:15:40 & YouTube automatic English captions & 3 \\
+20 & Lec 21 & 1:07:16 & YouTube automatic English captions & 3 \\
+21 & Lec 22 & 1:11:11 & YouTube automatic English captions & 4 \\
+22 & Lec 23 & 1:12:22 & YouTube automatic English captions & 3 \\
+23 & Lec 24 & 1:12:26 & YouTube automatic English captions & 3 \\
+24 & Lec 26 & 55:37 & YouTube automatic English captions & 3 \\
+25 & Lec 25 & 1:03:02 & YouTube automatic English captions & 2 \\
+26 & Lec 27 & 45:32 & YouTube automatic English captions & 3 \\
+27 & Lec 28 & 32:15 & YouTube automatic English captions & 3 \\
+\bottomrule
+\end{tabularx}\end{center}
+\tableofcontents
+\listoffigures
+\listoftables
+
+\mainmatter
+\part{Foundations: Language Models and Transformers}
+\clearpage
+\setcounter{chapter}{-1}
+\clearpage
+\input{chapters/00_map-of-the-course/chapter.tex}
+\clearpage
+\input{chapters/01_course-intro-recent-advances/chapter.tex}
+\clearpage
+\input{chapters/02_language-models-neural-lms/chapter.tex}
+\clearpage
+\input{chapters/03_transformers-1-attention/chapter.tex}
+\clearpage
+\input{chapters/04_transformers-2-pretraining-peft/chapter.tex}
+\clearpage
+\input{chapters/05_alignment-rlhf-dpo/chapter.tex}
+\clearpage
+\part{Privacy}
+\clearpage
+\input{chapters/06_privacy-1-anonymisation/chapter.tex}
+\clearpage
+\input{chapters/07_privacy-2-attacks/chapter.tex}
+\clearpage
+\input{chapters/08_privacy-3-differential-privacy/chapter.tex}
+\clearpage
+\part{Security and Robustness}
+\clearpage
+\input{chapters/09_security-1-adversarial-jailbreak/chapter.tex}
+\clearpage
+\input{chapters/10_security-agents/chapter.tex}
+\clearpage
+\part{Bias and Fairness}
+\clearpage
+\input{chapters/11_bias-sources/chapter.tex}
+\clearpage
+\input{chapters/12_bias-measurement/chapter.tex}
+\clearpage
+\input{chapters/13_bias-mitigation/chapter.tex}
+\clearpage
+\part{Watermarking}
+\clearpage
+\input{chapters/14_watermarking-detection/chapter.tex}
+\clearpage
+\input{chapters/15_watermarking-synthid/chapter.tex}
+\clearpage
+\part{Uncertainty}
+\clearpage
+\input{chapters/16_uncertainty-calibration/chapter.tex}
+\clearpage
+\input{chapters/17_semantic-entropy/chapter.tex}
+\clearpage
+\input{chapters/18_selective-conformal/chapter.tex}
+\clearpage
+\input{chapters/19_evidence-grounding/chapter.tex}
+\clearpage
+\part{Hallucination}
+\clearpage
+\input{chapters/20_why-hallucinate/chapter.tex}
+\clearpage
+\input{chapters/21_hallucination-benchmarks-detection/chapter.tex}
+\clearpage
+\input{chapters/22_hallucination-mitigation/chapter.tex}
+\clearpage
+\part{Interpretability}
+\clearpage
+\input{chapters/23_interpretability-objectives/chapter.tex}
+\clearpage
+\input{chapters/24_lenses-patching-residual/chapter.tex}
+\clearpage
+\input{chapters/25_circuits/chapter.tex}
+\clearpage
+\input{chapters/26_causal-abstraction/chapter.tex}
+\clearpage
+\part{Wrap-up}
+\clearpage
+\input{chapters/27_wrap-up/chapter.tex}
+\end{document}

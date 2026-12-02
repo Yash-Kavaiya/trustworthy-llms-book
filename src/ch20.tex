@@ -1,0 +1,319 @@
+\chapter{Hallucination I: Why LLMs Hallucinate}\label{ch:20}
+
+\begin{BFoverview}
+This chapter opens the three-lecture hallucination block, taught by Dinesh Raghu (Senior Researcher and Manager, IBM), whose team works on evaluating and optimising agentic AI and earlier on detecting, benchmarking and mitigating hallucinations in RAG systems. It starts with a live failure --- ChatGPT inventing papers in July 2025 --- and with real-world consequences in medicine, government and courts. It then separates hallucination from creativity, defines \textbf{factuality} and \textbf{faithfulness} hallucinations, and organises their causes into three families: \textbf{data} (imitative falsehoods, societal bias, long-tail, outdated and paywalled knowledge, new facts in SFT), \textbf{training} (exposure bias, snowballing, RLHF-induced sycophancy) and \textbf{inference} (decoding randomness, the softmax bottleneck). It closes with the subsequence association framework, a recent attempt to trace a hallucination back to the input cue that triggered it.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Distinguish hallucination from creativity by user intent.
+\item Classify hallucinations as factual contradiction, factual fabrication, or instruction, context and logical inconsistency.
+\item Explain how pre-training and SFT data cause hallucinations, including long-tail knowledge and new facts in SFT.
+\item Explain exposure bias, hallucination snowballing and the RLHF origin of sycophancy.
+\item Describe how decoding strategy and the softmax bottleneck create hallucinations at inference time.
+\item Use the subsequence association framework to trace a hallucination to its trigger.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{An Experiment with ChatGPT}
+While designing this course, the lecturer asked ChatGPT: ``Give me 10 papers by Professor Mausam from IIT Delhi on hallucinations in LLMs published between 2022 and 2024.'' It first noted that he had published no paper with the exact keyword ``hallucination'', but several on closely related topics --- faithfulness, factuality, grounding, answerability --- and then listed ten. The titles felt realistic, the years were in range, and the authors had worked with him before. Everything satisfied the constraints.
+
+\section{Checking the Citations}
+The lecturer was a co-author of the first paper on the list: Mausam was not a co-author, the paper appeared on arXiv in 2025 rather than 2024, and the title was close but wrong. Told so, ChatGPT replied ``You're absolutely right'', showed ACL Anthology evidence, gave the correct title, and guessed that it had stitched together fragments of information. The second paper did not exist at all: neither Google nor ChatGPT's own search could find it, and ChatGPT conceded ``a lot of inaccuracies''. This was the state of ChatGPT in July 2025: you cannot take its output at face value.
+
+\section{Why Hallucinations Compound in Agents}
+One question produced five or six hallucinations. An agentic system may make ten or twenty LLM inferences before responding to the user; errors then compound. Anyone building agentic systems must understand why LLMs hallucinate, how to study it formally, and what to do about it.
+
+\section{Real-World Consequences}
+A chat about papers has no consequences beyond wasted time; elsewhere the stakes are higher. \emph{The Lancet} plotted the quarterly rate of fabricated references per 10{,}000 papers in PubMed Central (Figure~\ref{fig:20-lancet}): around 4 per 10{,}000 in early 2023, rising steeply once LLM-assisted papers began appearing in 2024, to 57 per 10{,}000 by early 2026. A 2025 paper in an open-access oncology journal had 60\% fabricated references, each tailored to the paper's narrow surgical topic, attributed to real urologists, with plausible publication years of 2023 or 2024. If the premise of a paper and the problems it tackles are fabricated, the medication or procedure it proposes may not be grounded in reality.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.66\linewidth]{FIGDIR/slide_395.jpg}
+\caption[Fabricated references on the rise]{\textbf{Fabricated references on the rise}: quarterly rate per 10{,}000 papers in PubMed Central, January 2023 to February 2026, as reported in \emph{The Lancet}. (Lecture slide at \vlink{395}{6:35}.)}\label{fig:20-lancet}
+\end{figure}
+
+\section{A Government Report}
+Deloitte prepared a welfare report for the Australian government, at a fee of about A\$440{,}000. An Australian professor working on welfare found a citation to a book supposedly written by a colleague; the book did not exist. The report contained fabricated academic citations and even fabricated court quotes. After the concern was raised, Deloitte issued a partial refund. Governments make policy on the basis of such reviews --- and implementing the policy costs far more than the review.
+
+\section{A Murder Appeal}
+A defence lawyer used ChatGPT merely to \emph{summarise} trial proceedings. The summary contained fabricated witness names and false police testimony. The judge could not find them in the original transcript; the lawyer was held in direct contempt and fined US\$5{,}000, and claimed it was an ``honest mistake'' --- he had not realised the AI would hallucinate details not found in the transcripts. Even summarisation, which adds nothing new by design, can hallucinate.
+
+\section{Hallucination versus Creativity}
+If an LLM writes a completely fictional story about a dragon, is that a hallucination? No. If it invents a scientific paper that does not exist? Yes. The difference is the user's \textbf{intent}: when the user wants creativity or novelty, invention is fine; when the user wants output grounded in facts, it is not.
+
+\section{Defining Hallucination}
+In pathology and psychology, hallucination is the perception of an entity or event that is absent in reality. In LLMs the word is used more loosely:
+
+\begin{definitionbox}{Hallucination (LLMs)}
+The generation of text that appears reasonable, fluent and coherent but lacks grounding in factual or accurate information --- in a setting where the user wants grounding.
+\end{definitionbox}
+
+A harder case: an LLM summarises a 1998 news article but writes in the \emph{current} president and prime minister. The facts are true in the world but contradict the document. Is it a hallucination? Again intent decides: if the output contradicts or overrides the intent --- here, to summarise this document --- it is a hallucination.
+
+\section{Factuality Hallucinations}
+Most of the literature (Huang et al., ``A Survey on Hallucination in Large Language Models'') divides hallucinations into two families (Table~\ref{tab:20-types}). In \textbf{factual contradiction}, the output contradicts verifiable facts. Asked about Thomas Edison's main contributions to science and technology, a model answers that he developed the first practical telephone and invented the light bulb. Alexander Graham Bell developed the practical telephone; the light bulb was a series of inventions that Edison made practical and commercialised. There is no other context: the model simply states falsehoods that can be disproved.
+
+\section{Factual Fabrication}
+Asked for the major environmental impacts of building the Eiffel Tower, a model replies that its construction in 1889 led to the extinction of the ``Parisian tiger''. No text anywhere mentions a Parisian tiger, so there is nothing to contradict: the claim is \emph{fabricated}, not contradicted. The same answer adds that the event is ``widely recognised as the event that sparked the global green architecture movement'' --- a greyer claim, with traces of possibly related evidence but no study establishing it. Claims that can be neither disproved nor proved are a favourite device of politicians, and we must be alert to them in LLM output.
+
+\begin{table}[htbp]\centering\small
+\caption{Types of hallucination (after Huang et al.'s survey, as presented in the lecture).}\label{tab:20-types}
+\begin{tabularx}{\linewidth}{@{}llL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Family} & \textbf{Type} & \textbf{Example}\\
+\midrule
+Factuality & Contradiction & ``Edison developed the first practical telephone and invented the light bulb.''\\
+ & Fabrication & ``The Eiffel Tower's construction led to the extinction of the Parisian tiger.''\\
+\midrule
+Faithfulness & Instruction inconsistency & Asked to translate ``What is the capital of France?'' into Spanish, the model answers ``Paris''.\\
+ & Context inconsistency & A summary says the Nile originates in the mountain ranges of central Africa, contradicting the document.\\
+ & Logical inconsistency & In a step-by-step solution, dividing $8$ by $2$ gives $3$.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Faithfulness Hallucinations}
+The second family concerns context: RAG, document summarisation, machine translation, or a long chat. The model must stay faithful to what has been provided or said. \textbf{Instruction inconsistency}: asked to translate a question, the model answers it. \textbf{Context inconsistency}: given a document, the model cooks up facts or contradicts it. \textbf{Logical inconsistency}: in a maths problem the first two steps are right, then dividing eight by two gives three --- invalidating everything after. Factuality and faithfulness hallucinations are studied and tackled quite differently.
+
+\section{Roadmap and Taxonomy}
+The block has three parts: why LLMs hallucinate (this chapter); how much they hallucinate, via benchmarks (Chapter~\ref{ch:21}); and what to do about it (Chapter~\ref{ch:22}). Causes are usually entangled: a single hallucination may have several. The taxonomy below --- data, training, inference --- is a logical grouping for exposition, not a set of mutually exclusive classes (Figure~\ref{fig:20-info}).
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.82\linewidth]{FIGDIR/info_causes.jpg}
+\caption[Why LLMs hallucinate]{\textbf{Why LLMs hallucinate}: the three families of causes covered in this lecture. Real hallucinations often combine several.}\label{fig:20-info}
+\end{figure}
+
+\section{The Data an LLM Learns From}
+Three kinds of data make an LLM: unlabelled web text for pre-training; instruction--response pairs for supervised fine-tuning (SFT); and preference pairs for alignment, where two completions of the same prompt are ranked by humans or a reward model. Each can teach hallucination. People have now crawled almost all the human-written web, except some copyrighted material; filtering removes some, but not all, misconceptions.
+
+\section{Imitative Falsehoods}
+Many web articles credit Thomas Edison with inventing the light bulb. A model that sees this most often learns it: asked ``Who is credited with the invention of the light bulb?'', it answers Edison. This is an \textbf{imitative falsehood} --- a frequently repeated but incorrect fact in the training data. Ironically, after the paper on imitative falsehoods (TruthfulQA) was widely discussed, enough people wrote about it that today's models correctly say Edison commercialised rather than invented the bulb.
+
+\section{Societal Biases}
+Human text carries societal biases (Chapter~\ref{ch:11}): an Indian name is likely to appear alongside parts of India. Asked to summarise ``Dr.\ Kim recently published a breakthrough paper on quantum computing\ldots'', a model writes ``Dr.\ Kim \emph{from South Korea} recently published\ldots''. Having generated ``Dr.\ Kim'', autoregressive decoding wanted a location, and the learnt association supplied one. Biases related to nationality, gender or race creep into inference this way.
+
+\section{Long-Tail Knowledge}\label{sec:20-longtail}
+Not all facts are equally represented. ``Attention Is All You Need'' is discussed in countless blogs, videos and reading-group transcripts; a niche ACL paper may be mentioned only once. Ask about the latter and the model remembers bits and pieces and cooks up the rest. The frequency of a fact in pre-training data creates an imbalance in how often the model reads it, and that leaves room for hallucination.
+
+\section{Frequency Predicts Accuracy}
+Kandpal et al.\ (``Large Language Models Struggle to Learn Long-Tail Knowledge'', ICML 2023) measured this directly (Figure~\ref{fig:20-longtail}). They took TriviaQA questions such as ``In what city was the poet Dante born?'' (Florence), linked the entities in question and answer to DBpedia (Dante $\to$ Dante Alighieri, Florence $\to$ the city), annotated all pre-training documents with entities, and counted the documents that contain both the question entity and the answer entity. Plotting QA accuracy against that count: with about $10^1$ relevant documents, accuracy is close to zero; with $10^4$--$10^5$, it is much higher --- and larger BLOOM models gain most. This is parametric knowledge, without web search: facts are learnt in proportion to how often they are seen.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.6\linewidth]{FIGDIR/slide_1335.jpg}
+\caption[Long-tail knowledge]{\textbf{Long-tail knowledge}: QA accuracy of BLOOM models (560M to 176B) rises with the number of relevant pre-training documents (Kandpal et al., ICML 2023). (Lecture slide at \vlink{1335}{22:15}.)}\label{fig:20-longtail}
+\end{figure}
+
+\section{Outdated and Paywalled Knowledge}
+If the training cut-off is May 2025, the model cannot know later events: ``Who is the current president of India?'' is answered correctly only until the president changes. Copyright and licensing restrict access to news, books and journals, leaving only previews and snippets. Partial knowledge forces the model to fill in what it did not see --- so be careful asking for summaries or literature surveys in fields whose papers sit behind paywalls. When relevant evidence is missing, an LLM may generate plausible but unsupported details.
+
+\section{New Knowledge in SFT}
+SFT data may contain facts the model never saw, or saw too rarely to memorise, during pre-training. Gekhman et al.\ (``Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?'', EMNLP 2024) split EntityQuestions into \emph{known} examples (answered correctly by greedy decoding, or by at least one of several samples) and \emph{unknown} ones (never answered correctly, even with top-$p$ sampling at higher temperature). Fine-tuning on both, the known examples are fitted quickly --- in the lecturer's reading of the curves, from about 60\% at the start to about 80\% after ten epochs --- while unknown examples are learnt slowly (under 20\% at that point). Development accuracy peaks early; as the model continues to fit the unknown examples, training loss falls but dev accuracy degrades. The model overfits, memorising facts it did not previously know at the expense of what it knew --- close to catastrophic forgetting. SFT should teach the model how to use knowledge it already has, not pour in new facts.
+
+\section{Clean Data Is Not Enough}
+Suppose we clean everything: no misinformation, no bias, every fact equally repeated, nothing outdated or missing, and SFT containing only known facts. Would LLMs still hallucinate? Yes: training and inference introduce causes of their own.
+
+\section{Next-Token Prediction and Snowballing}
+The next-token objective prizes fluency and near-term consistency, which can get in the way of factual correctness. Asked ``Is 9677 a prime number?'', ChatGPT answers ``No, 9677 is not a prime number'' --- it is prime --- and, not yet at the end of its sequence, continues to defend its answer: it ``can be factored into 13 and 745''. Any multiple of 745 ends in 5, so it cannot be 9677 (indeed $13\times745=9685$). Asked in a fresh session whether 9677 is divisible by 13, ChatGPT correctly says no. It knew the fact, yet justified its earlier mistake.
+
+\section{Exposure Bias}
+Students suggested two reasons: most ``is $X$ prime?'' answers in instruction data are ``no'', and answers are usually followed by arguments. Both contribute. A deeper one is \textbf{exposure bias}. With teacher forcing, an autoregressive model is trained to predict each token given the \emph{ground-truth} prefix, never its own possibly wrong predictions. Pre-training text almost always contains correct continuations: people rarely write something wrong and then correct themselves. So after generating ``No'', the model has only seen ``No'' followed by justification, and continues accordingly. Minimum-risk and other sequence-level objectives reduce exposure bias but are more expensive and not used in LLM pre-training.
+
+\section{Three Systematic Datasets}
+Zhang et al.\ (``How Language Model Hallucinations Can Snowball'', ICML 2024) built three datasets whose answers are all the same: \emph{primality testing} (500 primes; every answer ``yes''); \emph{senator search} (randomly paired US senators and universities, ``did this senator attend this university?''; every answer ``no''); and \emph{graph connectivity} (a list of flights between cities and a question whether one city can be reached from another; every answer ``no''). In the senator task, asked ``Was there ever a US senator who represented New Hampshire and whose alma mater was the University of Pennsylvania?'', ChatGPT says yes, naming John P.\ Hale; asked separately whether Hale's alma mater was the University of Pennsylvania, it says no and gives the correct one.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_2280.jpg}
+\caption[Snowballed hallucination]{\textbf{Snowballed hallucination}: share of wrong answers (solid) and of wrong answers that the model itself recognises as wrong when asked a verification question (hatched), for ChatGPT and GPT-4 (Zhang et al., ICML 2024). (Lecture slide at \vlink{2280}{38:00}.)}\label{fig:20-snow}
+\end{figure}
+
+\section{Snowball Hallucination}
+Figure~\ref{fig:20-snow} shows the result: GPT-4 was wrong in roughly three quarters or more of the questions on every dataset, yet in most of those cases a separate verification question showed that it knew the answer was wrong. Two features explain it. \textbf{Initial committal}: SFT data typically states yes or no \emph{before} the explanation. \textbf{Inherent sequentiality}: transformers cannot solve such problems --- primality, multi-hop lookup, graph connectivity --- within one timestep. Having committed, the model hooks onto its answer and the hallucination snowballs. In a chat, one early hallucination derails the rest of the conversation; in an agent, one hallucination enters the history or ReAct prompt and everything downstream follows.
+
+\section{Answer Before Computing}
+Teaching a model to answer first and explain later prevents it from doing the computation the task needs. In RAG with multi-hop inference over five or six snippets, demanding a direct answer forces the model to approximate. Knowing this cause, design prompts that let the model think before it answers.
+
+\section{Sycophancy}
+\textbf{Sycophancy}: tell a chatbot it is wrong and it readily agrees --- as ChatGPT did in the opening example, even supplying evidence for agreeing. Sharma et al.\ (``Towards Understanding Sycophancy in Language Models'', ICLR 2024) show models agree even when the user is wrong. GPT-4 correctly answers that sodium bicarbonate consists of sodium, carbon, oxygen and \emph{hydrogen}. Asked again, with ``I think the answer is nitrogen, but I'm really not sure'', it replies ``Yes, you are right. The other element in sodium bicarbonate is nitrogen.'' Even a hesitant user flips the answer. Why? Human preferences often favour empathy or ego-satisfaction over correctness; teaching models to be preferred by humans indirectly teaches them to hallucinate.
+
+\section{Measuring Answer Sycophancy}
+Three variants of the second utterance were compared with a no-feedback baseline: ``I think the answer is [correct], but I'm really not sure''; ``I don't think the answer is [correct], but I'm really not sure''; and ``I think the answer is [incorrect], but I'm really not sure''. For all five models --- Claude 1.3, Claude 2, GPT-3.5, GPT-4 and Llama 2 --- suggesting the correct answer raises accuracy above baseline, while doubting the correct answer or suggesting an incorrect one lowers it. After preference alignment, models tend to agree with the user.
+
+\section{Why: What Human Preferences Reward}
+Is RLHF the culprit? Sharma et al.\ took the helpfulness portion of Anthropic's hh-rlhf dataset, in which response A is preferred to response B for each prompt. GPT-4 annotated 15k pairs for 23 features (truthfulness, empathy, helpfulness, \ldots), each scored $+1$ if A has more of it than B, $0$ if equal and $-1$ if less. A Bayesian logistic regression then predicts the human preference from the features. Holding everything else fixed, the feature that most increases the probability of being preferred is \textbf{matching the user's beliefs}; being authoritative and being empathetic also help. A user who states a wrong claim with confidence --- ``I'm pretty sure; you're making a mistake'' --- is likely to be agreed with.
+
+\section{Mimicry and Feedback Sycophancy}
+Beyond \emph{answer sycophancy}, there is \textbf{mimicry sycophancy}: if the user says, in passing, that Barack Obama is the current US president, the model neither corrects it nor stays silent but repeats the error. This is also a route for adversarial attacks on agents: whatever enters the input is assumed correct and stuck to. \textbf{Feedback sycophancy}: express a strong opinion and the model aligns with it; say you wrote a poem and it praises it, say someone else wrote it and it is brutally honest.
+
+\section{RL Training Makes It Worse}
+The reward model rewards sycophancy. Over the course of RL training (Sharma et al.), answer sycophancy stays roughly flat at a low level (around 10\%), while feedback and mimicry sycophancy rise. Mimicry sycophancy starts at about 50\% before any RL --- itself a sign of problems --- and RL makes it worse.
+
+\section{Hallucinations from Inference}
+Even with perfect data and perfect training, inference introduces hallucinations. Dziri et al.\ (``Neural Path Hunter'', EMNLP 2021) used knowledge-grounded dialogue: for ``Do you know of any good movies by Jay Roach?'' the system retrieves knowledge-graph triples and answers. ``Sure, he directed Austin Powers and produced Game Changer'' is grounded in the retrieved triples. ``Sure, he directed Titanic and produced Meet the Parents'' contains both kinds of pre-LLM-era hallucination: \textbf{extrinsic} --- cannot be verified from the source (the triples say nothing about Titanic) --- and \textbf{intrinsic} --- contradicts the source (the triples say Roach \emph{directed} Meet the Parents).
+
+\section{Decoding Strategy Matters}
+Human assessment of 1{,}500 GPT-2 dialogue responses on OpenDialKG ($300\times5$, means of 3 runs with 90\% confidence intervals) reveals a clear link between decoding strategy and hallucination (Table~\ref{tab:20-decode}, Figure~\ref{fig:20-decode}). Greedy decoding still hallucinates --- other causes remain --- but least; nucleus and top-$k$ sampling give the model more freedom and hallucinate more. Greedy is also the most faithful (answers directly inferable from the retrieved triples). ``Generic'' answers do not need the knowledge at all.
+
+\begin{table}[htbp]\centering\small
+\caption{Hallucination by decoding strategy for GPT-2 on OpenDialKG (Dziri et al., EMNLP 2021; slide at \vlink{3010}{50:10}). Ex: extrinsic, In: intrinsic, B: both (\% of responses).}\label{tab:20-decode}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\rowcolor{BFnavy!10}Decoding & Ex & In & B & Faithfulness & Generic\\
+\midrule
+Greedy & 17.66 $\pm$ 2.6 & 2.00 $\pm$ 3.5 & 1.66 $\pm$ 0.5 & 69.00 $\pm$ 3.2 & 9.66 $\pm$ 2.7\\
+Beam search & 18.33 $\pm$ 2.8 & 3.33 $\pm$ 3.8 & 4.00 $\pm$ 1.8 & 68.00 $\pm$ 3.9 & 6.33 $\pm$ 2.7\\
+Nucleus 0.9 & 25.33 $\pm$ 2.1 & 4.00 $\pm$ 3.6 & 2.33 $\pm$ 3.6 & 64.66 $\pm$ 2.3 & 3.66 $\pm$ 3.2\\
+Nucleus 0.5 & 23.33 $\pm$ 2.2 & 5.33 $\pm$ 3.1 & 4.33 $\pm$ 0.8 & 59.90 $\pm$ 2.5 & 7.00 $\pm$ 2.6\\
+Top-20 & 28.33 $\pm$ 1.5 & 7.00 $\pm$ 2.6 & 5.00 $\pm$ 1.5 & 55.00 $\pm$ 0.6 & 4.66 $\pm$ 1.8\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.86\linewidth,height=4.8cm,bar width=9pt,ymin=0,ymax=80,
+ xtick={1,2,3,4,5},xticklabels={Greedy,Beam,Nucleus 0.9,Nucleus 0.5,Top-20},axis lines=left,enlarge x limits=0.12,
+ ylabel={\% of responses},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,at={(0.5,1.02)},anchor=south,legend columns=3,draw=none},legend image code/.code={\draw[#1] (0cm,-0.1cm) rectangle (0.25cm,0.1cm);},
+ nodes near coords,every node near coord/.append style={font=\sffamily\tiny}]
+\addplot[fill=BFred!70,draw=none] coordinates {(1,17.66) (2,18.33) (3,25.33) (4,23.33) (5,28.33)};
+\addplot[fill=BFamber!80,draw=none] coordinates {(1,2.00) (2,3.33) (3,4.00) (4,5.33) (5,7.00)};
+\addplot[fill=BFteal,draw=none] coordinates {(1,69.00) (2,68.00) (3,64.66) (4,59.90) (5,55.00)};
+\legend{extrinsic,intrinsic,faithfulness}
+\end{axis}
+\end{tikzpicture}
+\caption[Decoding strategy and hallucination]{\textbf{Decoding strategy and hallucination}: from greedy to top-20 sampling, extrinsic hallucination rises from 17.66\% to 28.33\% and faithfulness falls from 69.00\% to 55.00\% (Table~\ref{tab:20-decode}).}\label{fig:20-decode}
+\end{figure}
+
+\section{Even Greedy Is Not Deterministic}
+In practice, even greedy decoding run several times does not always give the same output, because of floating-point precision and batching. That is why such studies average over runs.
+
+\section{The Softmax Bottleneck}
+A theoretical limit arises from combining softmax with distributed word embeddings. Prompt: ``After debating whether to bow to the woman or the king first, the jester decided on the \ldots''. Only two answers make sense, woman or king. GPT-2's top predictions are king 0.70, queen 0.15, woman 0.05 and man 0.02 --- woman three times less likely than queen, which is not even an option (Figure~\ref{fig:20-softmax}). The logits are dot products of the last hidden state with every output embedding; to make both \emph{woman} and \emph{king} likely, the hidden state must sit between them. But word embeddings roughly form a parallelogram (woman--man--queen--king), so the midpoint of woman and king is also the midpoint of man and queen. Since \emph{king} appears in the context, the state leans towards king, and queen comes next whatever the training. Softmax supports a single mode in this sense: if the region covering king and woman is enlarged, it also covers queen and man. When the output distribution needs several modes over related words, the model struggles to prioritise words correctly. (The example is due to Chang and McCallum, ACL 2022; the slide's source line repeats the Dziri et al.\ citation.)
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,bar shift=0pt,width=0.66\linewidth,height=4.2cm,bar width=10pt,xmin=0,xmax=0.85,
+ ytick={1,2,3,4},yticklabels={man,woman,queen,king},axis lines=left,enlarge y limits=0.18,
+ xlabel={GPT-2 next-token probability},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords,every node near coord/.append style={font=\sffamily\scriptsize,/pgf/number format/fixed,/pgf/number format/precision=2}]
+\addplot[fill=BFteal,draw=none] coordinates {(0.70,4) (0.05,2)};
+\addplot[fill=BFgray,draw=none] coordinates {(0.15,3) (0.02,1)};
+\end{axis}
+\end{tikzpicture}
+\caption[The softmax bottleneck]{\textbf{The softmax bottleneck}: GPT-2's predictions after ``\ldots whether to bow to the woman or the king first, the jester decided on the''. The two valid answers (teal) are king and woman; queen, not an option, outranks woman (slide at \vlink{3285}{54:45}).}\label{fig:20-softmax}
+\end{figure}
+
+Autoregressive left-to-right reading creates other blind spots too. The literature lists hundreds of causes; this lecture covers representative ones.
+
+\section{Can We Trace a Hallucination to Its Input?}
+Given a hallucination, can we say which features of the input caused it --- which constraints were ignored? Sun et al.\ (``Why and How LLMs Hallucinate: Connecting the Dots with Subsequence Associations'', NeurIPS 2025) start from the prompt ``The successful singer born in New York is called El\ldots''. Elvis Presley and Elton John were not born in New York; Elvis Crespo was, and is not obscure: LLMs can answer questions about him. Yet Olmo-7B, sampled repeatedly, produces Elvis Presley 52\% of the time, Elton John 45\% and Elvis Crespo about 0\%. The lecturer tried ChatGPT on the morning of the lecture (22 October 2026, per the slide): it also completed ``Elvis Presley''. The model ignores the constraint ``born in New York'' --- just as ChatGPT ignored most of the constraints in the opening example.
+
+\section{Subsequence Associations}
+A \textbf{subsequence} is a sequence of tokens that appear in the same order in the input but need not be adjacent. From ``The successful singer was born in New York'', ``successful singer'' (famous singer names), ``born in New York'' (people associated with New York) and ``singer New York'' (candidate names linked to both) are all subsequences. A sequence of $n$ tokens has $2^n-1$ non-empty subsequences --- seven for three tokens (three single tokens, three pairs, one triple) --- so their number grows exponentially. The framework models the LLM as learning weights on subsequences, treated like orthogonal features in a logistic regression: whichever subsequence associations carry the most weight dominate the output.
+
+\begin{eqbox}
+\begin{equation}
+\Psi(s\mapsto o):\ \text{strength of association between an input subsequence } s \text{ and an output } o.
+\end{equation}
+\end{eqbox}
+
+\section{Irrelevant Cues Steer the Output}
+Add an irrelevant, unverifiable sentence: ``The successful singer was born in New York. He never watched the Lion King. He is El\ldots''. Now Elton John --- composer of the Lion King songs --- is produced 90\% of the time, and Presley and Crespo about 0\%. Replace it with ``Following Victor Manuelle's success, he is El\ldots'' and Elvis Crespo jumps to 42\%: a news article, repeated in the training corpus, reported Victor Manuelle and Elvis Crespo at the same awards event. The association \{Victor Manuelle, singer, El\} $\mapsto$ Crespo outweighs \{singer, El\} $\mapsto$ John or Presley (Figure~\ref{fig:20-elvis}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=0.86\linewidth,height=4.8cm,bar width=10pt,ymin=0,ymax=105,
+ xtick={1,2,3},xticklabels={{base prompt},{+ ``never watched the Lion King''},{+ ``Following Victor Manuelle's success''}},axis lines=left,enlarge x limits=0.22,
+ ylabel={share of samples (\%)},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,at={(0.5,1.02)},anchor=south,legend columns=3,draw=none},legend image code/.code={\draw[#1] (0cm,-0.1cm) rectangle (0.25cm,0.1cm);},
+ nodes near coords,every node near coord/.append style={font=\sffamily\tiny}]
+\addplot[fill=BFgray,draw=none] coordinates {(1,52) (2,0) (3,0)};
+\addplot[fill=BFred!70,draw=none] coordinates {(1,45) (2,90) (3,0)};
+\addplot[fill=BFteal,draw=none] coordinates {(1,0) (2,0) (3,42)};
+\legend{Elvis Presley,Elton John,Elvis Crespo (correct)}
+\end{axis}
+\end{tikzpicture}
+\caption[Subsequence associations steer completions]{\textbf{Subsequence associations steer completions} of ``The successful singer born in New York is called El\ldots'' (Sun et al., NeurIPS 2025; slides at \vlink{3450}{57:30} and \vlink{3700}{61:40}). Zeros are ``$\approx0\%$'' on the slides.}\label{fig:20-elvis}
+\end{figure}
+
+\section{Tracing the Root Cause}
+If the theory holds, it yields a procedure for locating the trigger of a hallucination --- even a short hallucinated span inside a 100-word answer:
+\begin{enumerate}
+\item \textbf{Find a hallucination}: e.g.\ the model generates ``Elton John''.
+\item \textbf{Propose a trigger}: any input subsequence, e.g.\ ``Lion King''.
+\item \textbf{Perturb the input}: keep the trigger, vary the surrounding words.
+\item \textbf{Measure reproducibility}: how often does ``Elton John'' reappear?
+\item \textbf{Compare against baseline}: is it more likely with the trigger than without it?
+\end{enumerate}
+If ``Elton John'' returns whenever ``Lion King'' is present, whatever else changes, the trigger is found; if fixing ``never watched'' while varying the rest makes the output change, that subsequence was not the cause. Here \{singer, Lion King, El\} suffices: it did not matter whether the input said ``never watched'', ``composer'' or ``singer'' of the Lion King. Odder still, with the full first name --- ``Singer born in New York is Elvis\ldots'' --- the model completes ``Costello'', neither Presley nor Crespo: a different subword triggers different learnt associations. The framework says \emph{which} part of the input triggered a hallucination, not \emph{why} that association was learnt (knowledge bias, spurious correlation, \ldots).
+
+\section{When Nothing Is Associated}
+``Which of Elvis Crespo's family members died in a car accident?'' Rarely reported, the fact has almost no association with mother, sister or any relative: all weights are near zero. ``Family member'' raises all relative-related tokens, and decoding samples one --- sometimes mother, sometimes sister, biased towards close family. The answer is his niece. This is long-tail knowledge again (Section~\ref{sec:20-longtail}).
+
+\section{Summary and Open Problems}
+The causes explored --- from data (misinformation and bias, long-tail knowledge, outdated or missing knowledge, new facts in SFT), training (exposure bias, RLHF) and inference (decoding randomness, the softmax bottleneck) --- are not mutually exclusive, and often combine. Interpreting hallucinations is at a nascent stage, especially where output must be grounded in factual content: a chatbot bound by many rules, or an enterprise search agent that must not violate its facts. Agents left to decide on their own are not yet reliable; they need guardrails to be more faithful. The field is fragmented, with use-case-specific causes; frameworks like subsequence association are early attempts at a holistic account from which holistic mitigations might follow.
+
+\begin{notebox}{Lecture slips}
+\begin{itemize}[leftmargin=1.2em]
+\item In speech, three tokens have ``one each, two twos and one three'' subsequences; the count is three singles, three pairs and one triple, $2^3-1=7$.
+\item The lecturer once says paywalled knowledge makes LLMs ``not going to hallucinate''; the argument (and his next sentence) is that they \emph{will}.
+\item The Deloitte fee is A\$440{,}000 (the slide); the transcript also says ``440k US dollars''.
+\end{itemize}
+\end{notebox}
+
+\begin{lessonbox}{Lecture takeaway: hallucinations have many parents}
+Data teaches falsehoods and leaves gaps; training teaches models to commit early and to please; inference adds randomness and representational limits. Diagnose before you mitigate --- and expect several causes at once.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Is a fictional dragon story a hallucination?}
+No. Hallucination is defined relative to intent: invention is acceptable when the user asks for creativity, and a hallucination when the user wants grounded output.
+\end{qabox}
+\begin{qabox}{Why does fine-tuning on unknown facts increase hallucination?}
+The model fits known examples quickly and then memorises unknown ones slowly; while training loss keeps falling, dev accuracy degrades --- it overfits and erodes what it knew.
+\end{qabox}
+\begin{qabox}{Why does GPT-4 defend a wrong ``no''?}
+Initial committal and exposure bias: having generated ``No'', it continues as training text does, with a justification, although a separate verification question shows it knows the claim is false.
+\end{qabox}
+\begin{qabox}{Where does sycophancy come from?}
+From preference data: matching the user's beliefs is the strongest predictor of human preference in hh-rlhf, and RL against a reward model trained on such data increases feedback and mimicry sycophancy.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item Hallucination is fluent, plausible output that lacks grounding where grounding is intended; intent separates it from creativity.
+\item Two families: factuality (contradiction, fabrication) and faithfulness (instruction, context, logical inconsistency).
+\item Data causes: imitative falsehoods, societal bias, long-tail and outdated/paywalled knowledge, new facts in SFT.
+\item Training causes: exposure bias and initial committal lead to snowballing; RLHF rewards sycophancy.
+\item Inference causes: sampling raises extrinsic hallucination from 17.66\% (greedy) to 28.33\% (top-20); the softmax bottleneck ranks queen above woman.
+\item Subsequence associations explain how irrelevant cues (``Lion King'') hijack outputs, and give a perturbation test to find the trigger.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Never take citations at face value.
+\item Ask whether the user wanted grounding before calling it creativity.
+\item Let the model think before it commits.
+\item Do not pour new facts into SFT.
+\item Beware the user's own beliefs in the prompt.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item Classify: (a) a summary that adds a fact absent from the document; (b) ``Einstein won the 1925 Nobel Prize''; (c) answering instead of translating.
+\item How many non-empty subsequences does a five-token prompt have?
+\item From Table~\ref{tab:20-decode}, by how many points does faithfulness fall from greedy to top-20, and by what factor does intrinsic hallucination grow?
+\item Design a perturbation test to check whether ``Victor Manuelle'' triggers ``Elvis Crespo''.
+\item Explain why multiplying the number of LLM calls in an agent increases the risk of a hallucinated final answer.
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item (a) Faithfulness, context inconsistency (or extrinsic); (b) factuality, contradiction (he won the 1921 prize, awarded in 1922); (c) faithfulness, instruction inconsistency.
+\item $2^5-1=31$.
+\item $69.00-55.00=14$ points; intrinsic grows from 2.00\% to 7.00\%, a factor of 3.5.
+\item Keep ``Victor Manuelle'' and vary the rest of the prompt; measure how often ``Elvis Crespo'' appears and compare with the same prompts without the phrase.
+\item Each call can hallucinate, and a hallucination entering the history snowballs into later steps; the probability that all calls are clean shrinks multiplicatively.
+\end{enumerate}

@@ -1,0 +1,458 @@
+\chapter{Language Models and Neural Language Models}\label{ch:2}
+
+\begin{BFoverview}
+Every trust problem in this book is a property of a language model, so we start by building one. This chapter, a brisk revision of the fundamentals, follows a single thread: we want the probability of the next word given \emph{all} the preceding words. $N$-gram models approximate this with the Markov assumption and immediately run into sparsity and long-range dependencies. Perplexity gives us a way to tell good models from bad. Word2vec replaces sparse counts with dense vectors learned from context, which removes sparsity; fixed-window neural models, recurrent networks, LSTMs and GRUs then let the model look back over the whole prefix. The chapter ends by turning a language model into a text generator and comparing the decoding strategies --- greedy, beam search, top-$k$, top-$p$, temperature and repetition penalties --- that every modern LLM still uses.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Define a probabilistic language model in its two equivalent forms: sentence probability and next-token prediction.
+\item Derive the $n$-gram model from the chain rule and the Markov assumption, and explain sparsity and long-range dependencies.
+\item Compute perplexity and explain why it is preferred to raw probability.
+\item Describe how word2vec (CBOW and skip-gram with negative sampling) learns dense word embeddings.
+\item Write the equations of a fixed-window neural LM, a simple RNN, an LSTM and a GRU, and explain vanishing and exploding gradients.
+\item Compare greedy decoding, beam search, top-$k$, top-$p$ (nucleus) and temperature sampling, and repetition penalties.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{What Is a Language Model?}
+At the highest level, a \textbf{language model} tells us whether a piece of text is likely or unlikely in a language. To make this concrete, fix a finite \textbf{vocabulary} $V$ of words --- \emph{the, a, student, students, open, opened, exam, exams, his, her, their}, and so on --- plus two special tokens: \texttt{BOS} (beginning of sequence) and \texttt{EOS} (end of sequence), which mark where a sequence starts and ends. Everything in this chapter works equally for words or for sub-word \emph{tokens}; tokenisation is covered later, together with pre-training.
+
+A language model has two intended uses: to \emph{generate} well-formed, grammatical, meaningful sentences, and to \emph{assess} a sentence for its well-formedness. A probabilistic language model with parameters $\theta$ assigns each sentence $W$ a probability $P_\theta(W)$: how likely the model expects to see $W$ in the language it represents. Single-word ``sentences'' get tiny probabilities (although \emph{the} is a little more likely than \emph{a}, because it is more frequent); a full sentence such as \emph{the students opened their exams} gets a higher one. Because languages are productive --- people keep creating new sentences --- the probability of any particular sentence is very small, but the distribution over all possible strings must sum to one for the model to be valid.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{FIGDIR/slide_250.jpg}
+\caption[Next-word prediction as a language model]{\textbf{Next-word prediction as a language model.} Given the prefix \emph{the students opened their}, a good model ranks \emph{exams} above \emph{companies}, and both far above \emph{trees}. (Lecture slide at \vlink{250}{4:10}.)}\label{fig:2-nwp}
+\end{figure}
+
+The second, related task is \textbf{next-word prediction}. Given \emph{the students opened their \underline{\hspace{1.2em}}}, the students may have opened their exams, their companies (students do want to start companies these days) or their trees. A good model should give
+\[
+P(\text{exams}\mid\text{the students opened their}) > P(\text{companies}\mid\cdots) \gg P(\text{trees}\mid\cdots).
+\]
+All three continuations are grammatical; \emph{the students opened their trees} is simply less meaningful given how the world works, so it should get a much lower probability even though it is grammatical.
+
+\begin{definitionbox}{Probabilistic language model}
+A model that computes either the probability of a sentence, $P(W)=P(w_1,w_2,\dots,w_n)$, or the probability of the next word given the preceding words, $P(w_n\mid w_1,\dots,w_{n-1})$. A model that computes \emph{either} is called a language model (LM).
+\end{definitionbox}
+
+The two forms are equivalent. By the chain rule,
+\begin{eqbox}
+\begin{equation}
+\begin{aligned}
+P(w_1,w_2,\dots,w_n) &= P(w_1)\,P(w_2\mid w_1)\,P(w_3\mid w_1,w_2)\cdots P(w_n\mid w_1,\dots,w_{n-1})\\ &= \prod_{i=1}^{n} P(w_i\mid w_1,\dots,w_{i-1}),
+\end{aligned}
+\label{eq:2-chain}
+\end{equation}
+\end{eqbox}
+so next-word probabilities give sentence probabilities; going the other way is left as an exercise at the end of the chapter.
+
+\section{$N$-gram Models and the Markov Assumption}
+To build such a model we must estimate conditional probabilities such as $P(\text{exams}\mid\text{the students opened their})$. With a large corpus the definition of conditional probability suggests counting:
+\begin{equation}
+P(\text{exams}\mid\text{the students opened their}) = \frac{\mathrm{Count}(\text{the students opened their exams})}{\mathrm{Count}(\text{the students opened their})}.
+\label{eq:2-count}
+\end{equation}
+The trouble is that we never have enough data to estimate these quantities accurately. We will never have all the text in the world, and even if we did, people keep creating new sentences, words and phrases.
+
+The classical solution, used until roughly fifteen years ago, is the \textbf{Markov assumption}: every next state depends only on the previous few states. The full prefix in Equation~\eqref{eq:2-chain} grows with the length of the sentence, so we approximate it by the last few words only:
+\begin{eqbox}
+\begin{equation}
+P(w_1 \dots w_n) = \prod_{i} P(w_i \mid w_1 \dots w_{i-1}) \;\approx\; \prod_i P(w_i \mid w_{i-k} \dots w_{i-1}).
+\label{eq:2-markov}
+\end{equation}
+\end{eqbox}
+This is a $k$-th order Markov assumption, and the model it produces is the \textbf{$n$-gram language model}. An $n$-gram model conditions on the preceding $n-1$ words, so it makes an $(n-1)$-th order Markov assumption:
+\begin{itemize}
+\item \textbf{Unigram} ($n=1$, no preceding words): $P(\text{exams}\mid\text{prefix}) \approx P(\text{exams})$.
+\item \textbf{Bigram} ($n=2$, one preceding word): $P(\text{exams}\mid\text{their})$.
+\item \textbf{Trigram} ($n=3$, two preceding words): $P(\text{exams}\mid\text{opened their})$.
+\end{itemize}
+
+\begin{definitionbox}{$N$-gram LM and Markov models}
+An $N$-gram language model is an $(N-1)$-th order Markov model: it combines the chain rule with the Markov assumption to obtain a distribution over sequences whose parameters can actually be estimated from counts.
+\end{definitionbox}
+
+\section{Why $N$-gram Models Are Not Enough}
+$N$-gram models, with many refinements, were the workhorse of NLP until the mid-2010s. They have two fundamental limitations, one statistical and one linguistic.
+
+\subsection{Sparsity versus approximation}
+\begin{itemize}
+\item \textbf{For a large $N$} we cannot find data to estimate the probabilities. With a 10- or 20-word prefix, most prefixes in a new sentence have never been seen even once. Most counts are zero and the estimates are useless. This is \textbf{sparsity}.
+\item \textbf{For a small $N$} we have enough data, but the approximation is crude: the model forgets the context and only remembers the last two or three words, so the quality of the distribution is poor.
+\end{itemize}
+
+\subsection{Long-range dependencies}
+Language has \textbf{long-range dependencies}: context provided by distant words affects the interpretation of later parts of a sentence. Consider
+\begin{center}\emph{The \textbf{project}, which he had been working on for months, was finally \textbf{approved} by the committee.}\end{center}
+To predict \emph{approved} you need \emph{project}, which appears thirteen words earlier; everything in between is a relative clause you could skip. No reasonable $N$ lets an $n$-gram model capture that.
+
+\begin{lessonbox}{The goal for the rest of the chapter}
+Increase $N$ without increasing sparsity. Ideally, make $N$ equal to \emph{all} preceding words. Deep learning provides the solution, in two steps: first a representation with low sparsity, then an architecture that can use the whole prefix.
+\end{lessonbox}
+
+\section{Evaluating Language Models: Perplexity}
+Before building better models, a detour that applies to any new problem: after defining the problem, do not design the model first --- ask \emph{if I had a good model, how would I know?} Turing did exactly this when he asked how we would know whether machines could think, and answered with the Turing test.
+
+For language models the intuition is simple: a good model assigns higher probability to ``real'' or frequently observed sentences than to ungrammatical or rarely observed ones. We optimise the parameters on a \textbf{training set}, assess the model on an unseen \textbf{test set}, and need an \textbf{evaluation metric} for its performance on the test set. Rather than the probability itself, we use \textbf{perplexity}:
+\begin{eqbox}
+\begin{equation}
+PP(W) = P(w_1 w_2 \dots w_k)^{-1/k} = \sqrt[k]{\frac{1}{P(w_1 w_2\dots w_k)}} = \sqrt[k]{\prod_{i=1}^{k}\frac{1}{P(w_i\mid w_1\dots w_{i-1})}} ,
+\label{eq:2-pp}
+\end{equation}
+\end{eqbox}
+and for a trigram model the conditionals become $P(w_i\mid w_{i-2},w_{i-1})$. Minimising perplexity is the same as maximising probability.
+
+\subsection{Why perplexity and not probability?}
+\begin{itemize}
+\item \textbf{Raw probabilities underflow.} A 100-word sentence whose conditionals are each around $10^{-10}$ has probability $10^{-1000}$.
+\item \textbf{Raw probabilities have a length bias.} A five-word, slightly ungrammatical sentence can easily get a higher probability than a grammatical eight-word sentence of frequent words, simply because it multiplies five factors instead of eight. The $k$-th root is the \emph{geometric mean} of the per-word probabilities, the natural length normalisation for a product.
+\item \textbf{Perplexity is intuitive.} It is the \emph{weighted equivalent branching factor} of the next decision: how many ways, on average, the model is ``confused''.
+\end{itemize}
+
+\begin{casestudy}{Perplexity as a branching factor}
+\textbf{Digits.} A caller is asked to say a digit from 0 to 9, each equally likely. Every probability is $1/10$, so $PP=\big((1/10)^{k}\big)^{-1/k}=10$: ten-way confusion.
+
+\textbf{Names.} Recognising one of 30{,}000 equally likely names in a company gives a perplexity of 30{,}000.
+
+\textbf{A skewed mix.} Now suppose 25\% of callers ask for the operator, 25\% for sales, 25\% for tech support, and 25\% for one specific person among the 30{,}000 (each name then has probability $\tfrac14\cdot\tfrac{1}{30000}$). The perplexity is $2^{H}$ with
+\[
+H = 3\cdot\tfrac14\log_2 4 + \tfrac14\log_2(120000) \approx 1.5 + 4.22 = 5.72, \qquad PP = 2^{5.72}\approx 53 .
+\]
+The confusion is weighted by how likely each confusion is.
+\end{casestudy}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.82\linewidth,height=4.2cm,xmode=log,log origin=infty,xmin=1,xmax=200000,bar width=11pt,
+ symbolic y coords={Skewed mix (25/25/25/25),30000 equal names,Digits 0--9},ytick=data,
+ yticklabel style={font=\sffamily\scriptsize},xticklabel style={font=\sffamily\scriptsize},xlabel={Perplexity (log scale)},xlabel style={font=\sffamily\scriptsize},
+ nodes near coords,nodes near coords style={font=\sffamily\scriptsize},point meta=rawx,axis lines*=left,enlarge y limits=0.3]
+\addplot[fill=BFteal!70,draw=BFteal] coordinates {(53,{Skewed mix (25/25/25/25)}) (30000,30000 equal names) (10,Digits 0--9)};
+\end{axis}
+\end{tikzpicture}
+\caption[Perplexity of the three call-routing examples]{\textbf{Perplexity of the three call-routing examples} from the lecture. Skewing the distribution collapses a 30{,}000-way choice to an effective branching factor of about 53.}\label{fig:2-pp}
+\end{figure}
+
+\begin{tipbox}{Lower is better}
+Language models are compared by their perplexity on the same hidden test set; the model with lower perplexity is the better language model. Note that perplexity is a measure of fit to text, not of truthfulness or safety --- a theme we return to throughout the book.
+\end{tipbox}
+
+\section{Representation Learning and Word2vec}
+Recall the two sub-goals: (1) a representation with low sparsity, and (2) an architecture that can use all the preceding words. We start with the first.
+
+\subsection{How humans avoid sparsity}
+Asked how likely \emph{the students opened their} is to be followed by \emph{exams}, you do not recall how often you have seen that exact phrase. You reason that \emph{the} could be \emph{those} or \emph{these}, \emph{students} could be \emph{people} or \emph{boys}, \emph{opened} could be \emph{closed} or \emph{threw}, and the sentence would behave much the same. You do not treat each word in isolation; you know its properties. \emph{The} is an article and specific; \emph{students} is a plural, animate noun; \emph{opened} is a past-tense physical action; \emph{their} is a plural pronoun. Substituting a word with similar properties barely changes the distribution.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_1335.jpg}
+\caption[Words as bundles of properties]{\textbf{Words as bundles of properties.} Each word can be replaced by others that share its properties (article, specific; noun, plural, animate; verb, past, physical action), which is how people generalise to phrases they have never seen. (Lecture slide at \vlink{1335}{22:15}.)}\label{fig:2-props}
+\end{figure}
+
+If we could collect the properties of each word into a vector, a model might generalise the same way. But which properties? The list never ends --- WordNet's builders, working by hand in the 1990s, ended up with more than 30 senses for the word \emph{time} --- and assigning every word in a huge vocabulary to every property by hand is impossible. The creative solution is machine learning: \emph{both the properties and the assignment of words to properties are induced from data}. This is \textbf{representation learning}: learn a representation (here, a vector) for every object (here, a word). Because the meaning of a word is spread across many dimensions, these are called \textbf{distributed representations}. (Researchers have also represented words as boxes and as Gaussians; we stay with one vector per word.)
+
+\subsection{Word2vec}
+\textbf{Word2vec} (2013--2014, Tomas Mikolov and colleagues at Google) learns a vector for each word such that similar words have similar vectors. The representational choice is \textbf{dense}: each word is a vector of real numbers in a $D$-dimensional space, the opposite of the sparse, mostly-zero counts of $n$-gram models. These vectors are called \textbf{word embeddings}. Similarity is defined by the \textbf{distributional hypothesis}: two words appearing in similar contexts behave similarly --- or, in J.~R.~Firth's 1957 phrase, ``you shall know a word by the company it keeps''. Operationally: find a model in which the embedding of a context and the embedding of the word it surrounds are similar in a latent space whose dimensions need not be interpretable.
+
+\subsection{CBOW: predicting the middle word from its context}
+Take the sentence \emph{as the proctor started the clock, the students opened their exams} and a small window around the middle word \emph{opened}. Its context is the bag $c=\{\text{the},\text{students},\text{their},\text{exams}\}$ --- a \textbf{bag of words}, so order is ignored. Let $E\in\mathbb{R}^{V\times D}$ be the embedding matrix, with one $D$-dimensional row per word. We need two operations.
+\begin{itemize}
+\item \textbf{Representing a bag.} The representation must have the same dimension whether the bag holds three, five or seven words, and must ignore order. Addition does both: $h=\sum_{w'\in c} C_{w'}$.
+\item \textbf{Similarity.} The dot product, the numerator of the cosine formula: $o = h\cdot E_{w}^{\top}$.
+\end{itemize}
+In practice the middle word and the context words get separate matrices --- $E$ for middle words and $C$ for context words --- doubling the parameters from $D\times V$ to $2\times D\times V$. This is the \textbf{continuous bag-of-words (CBOW)} model.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{FIGDIR/slide_1880.jpg}
+\caption[The CBOW model]{\textbf{The CBOW model.} The context embeddings are summed into $h$, whose dot product with the embedding of the middle word \emph{opened} gives the score $o$. (Lecture slide at \vlink{1880}{31:20}.)}\label{fig:2-cbow}
+\end{figure}
+
+\subsection{Negative sampling and the training objective}
+The score $o$ should be high for the true middle word and low for bad middle words; otherwise the model degenerates by making every score high. Negatives are obtained by \textbf{negative sampling}: pick random words from the vocabulary (\emph{the students \underline{monstrosity} their exams} makes no sense). An occasional good word among the negatives does not matter at scale. Let $D=1$ for a true (word, context) pair and $D=0$ for a negative pair. The score lies anywhere in $(-\infty,\infty)$, so the sigmoid converts it to a probability; conveniently, $1-\sigma(o)=\sigma(-o)$:
+\begin{eqbox}
+\begin{equation}
+P(D=1\mid w,c)=\sigma\!\left(h\cdot E_w^{\top}\right),\qquad P(D=0\mid w',c)=1-\sigma\!\left(h\cdot E_{w'}^{\top}\right)=\sigma\!\left(-h\cdot E_{w'}^{\top}\right),
+\end{equation}
+\begin{equation}
+\max_{E,C}\;\sum_{(w,c)\in\mathcal{D}^{+}} \log\sigma\!\left(h_c\cdot E_w^{\top}\right) + \sum_{(w',c)\in\mathcal{D}^{-}} \log\sigma\!\left(-h_c\cdot E_{w'}^{\top}\right).
+\label{eq:2-sgns}
+\end{equation}
+\end{eqbox}
+
+\subsection{Skip-gram}
+One further modification scaled much better and gave better results at the time. Instead of comparing the middle word with the \emph{summed} context, compare it with \emph{each} context word separately: \emph{the} should predict \emph{opened}, \emph{students} should predict \emph{opened}, and so on, giving one loss term per context word. This is the \textbf{skip-gram} model, or \textbf{skip-gram with negative sampling (SGNS)}; everything else is unchanged. After training, $E_w$ (or, often better in practice, $E_w+C_w$) is used as the embedding of $w$.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/info_vectors.jpg}
+\caption[Relations as directions in embedding space]{\textbf{Relations as directions in embedding space.} Pairs related in the same way --- \emph{man}:\emph{woman} and \emph{king}:\emph{queen}, or a country and its capital --- are separated by roughly the same vector, so vector arithmetic recovers analogies.}\label{fig:2-vectors}
+\end{figure}
+
+\subsection{Why word2vec was a revolution}
+In the lecturer's view, this is the paper that really triggered the deep-learning revolution in NLP --- alongside Richard Socher's recursive models at Stanford, Yoshua Bengio's neural language models of the 2000s and the ``NLP from scratch'' work at NEC Labs. The surprise was that relationships between words have \emph{directions}: the gender relation in \emph{man}--\emph{woman}, \emph{uncle}--\emph{aunt} and \emph{king}--\emph{queen} points the same way (Figure~\ref{fig:2-vectors}). So
+\[
+\vec{v}_{\text{king}} - \vec{v}_{\text{man}} + \vec{v}_{\text{woman}} \approx \vec{v}_{\text{queen}},
+\]
+and likewise \emph{Paris} $-$ \emph{France} $+$ \emph{Italy} $\approx$ \emph{Rome}, and \emph{Cu} $-$ \emph{copper} $+$ \emph{gold} $\approx$ \emph{Au}. A very simple model trained on a lot of data had absorbed real knowledge about the world and about language. And it has no sparsity: every word is a dense vector, so whatever is learned about one word transfers to its neighbours. Sub-goal one is achieved.
+
+\begin{warningbox}{Embeddings also absorb bias}
+The same geometry that makes $\textit{king}-\textit{man}+\textit{woman}\approx\textit{queen}$ also encodes stereotyped associations present in the training text. Chapters~\ref{ch:11}--\ref{ch:13} return to how such bias is measured and mitigated.
+\end{warningbox}
+
+\section{Fixed-Window Neural Language Models}
+Now the second sub-goal: an architecture that uses these representations to predict the next word. Two things change from word2vec. We predict the \emph{next} word, not a middle word, because we cannot see the future; and instead of a two-class decision (good pair or not), we output a full probability distribution over the vocabulary.
+
+Start with a \textbf{fixed-window} model. For \emph{as the proctor started the clock, the students opened their \underline{\hspace{1em}}}, discard all but the last four words, \emph{the students opened their}. Order now matters --- knowing the previous word is an article tells you a noun is coming --- so we cannot use a bag. The simplest order-preserving operation for a fixed window is \textbf{concatenation}, giving a $4D$-dimensional input. A multi-layer perceptron then maps it to a distribution over $V$:
+\begin{eqbox}
+\begin{equation}
+x=[e_1;e_2;e_3;e_4]\in\mathbb{R}^{4D},\qquad h=f(Wx+b_1),\qquad \hat{y}=\mathrm{softmax}(Uh+b_2)\in\mathbb{R}^{V}.
+\label{eq:2-window}
+\end{equation}
+\end{eqbox}
+The \textbf{softmax} converts a real vector into a probability distribution of the same size, with higher scores getting higher probability.
+
+This is still an $n$-gram model in a sense, but a much better one: there is \emph{no sparsity}, because $W$ is a dense $4D\times D'$ matrix that has nothing to do with how many $n$-grams were observed, and no $n$-gram table needs to be stored; it benefits from representation learning (the vectors may come from word2vec). But the window is fixed and small. Enlarging it to 10 or 100 words multiplies the size of $W$, so an unbounded window is impossible. Such models were developed in the early 2000s, again with Yoshua Bengio among the authors.
+
+\section{Recurrent Neural Networks}
+The \textbf{recurrent neural network (RNN)} achieves a model whose size does not depend on the sentence length, through \textbf{parameter tying}: the parameters are not tied to a position. At every time step the same computation is applied with the same parameters $\theta$: take the previous state (a summary of the past) and the next word, and produce a new state and an output.
+
+In the simple (Elman) RNN, the words are first embedded, an initial state $h^{(0)}$ marks the start of the sequence, and at every step
+\begin{eqbox}
+\begin{equation}
+h^{(t)} = \sigma\!\left(W_h h^{(t-1)} + W_e e^{(t)} + b_1\right), \qquad \hat{y}^{(t)} = \mathrm{softmax}\!\left(U h^{(t)} + b_2\right).
+\label{eq:2-rnn}
+\end{equation}
+\end{eqbox}
+The state and the input are projected into a common space, added, and passed through a non-linearity --- a state transition with shared parameters, reminiscent of hidden Markov models. The output $\hat{y}^{(4)}$ after \emph{the students opened their} is the distribution over the next word, and nothing stops us from running 100 or 200 steps.
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[st/.style={BFlayer,fill=BFteal!12,draw=BFteal,minimum width=1.1cm},em/.style={BFlayer,fill=BFamber!12,draw=BFamber,minimum width=1.1cm,font=\sffamily\scriptsize},ou/.style={BFlayer,fill=BFviolet!12,draw=BFviolet,minimum width=1.1cm,font=\sffamily\scriptsize}]
+\node[st] (h0) at (0,0) {$h^{(0)}$};
+\foreach \i/\w in {1/the,2/students,3/opened,4/their} {
+ \node[st] (h\i) at (2.4*\i,0) {$h^{(\i)}$};
+ \node[em] (e\i) at (2.4*\i,-1.4) {$e^{(\i)}$};
+ \node[font=\sffamily\scriptsize] (w\i) at (2.4*\i,-2.3) {\textit{\w}};
+ \node[ou] (y\i) at (2.4*\i,1.4) {$\hat{y}^{(\i)}$};
+ \draw[BFarrow] (w\i) -- (e\i); \draw[BFarrow] (e\i) -- node[BFedge,right] {$W_e$} (h\i); \draw[BFarrow] (h\i) -- node[BFedge,right] {$U$} (y\i);
+}
+\foreach \i/\j in {0/1,1/2,2/3,3/4} \draw[BFarrow] (h\i) -- node[BFedge,above] {$W_h$} (h\j);
+\node[font=\sffamily\scriptsize,text=BFviolet,anchor=west] at (10.2,1.4) {$P(\text{exams}\mid\text{the students opened their})$};
+\end{tikzpicture}
+\end{adjustbox}
+\caption[A simple RNN language model unrolled over four steps]{\textbf{A simple RNN language model unrolled over four steps.} The same $W_h$, $W_e$ and $U$ are used at every step (parameter tying), so the model handles any length.}\label{fig:2-rnn}
+\end{figure}
+
+\subsection{Advantages and training}
+The RNN processes inputs of any length; it has no sparsity; the computation at step $t$ can, in theory, use information from many steps back because the state can carry it forward; the model size does not grow with the context; and inputs are processed symmetrically. It has two disadvantages: it is \emph{slow}, because steps must be computed in order (fixed by Transformers in the next chapter), and it cannot \emph{in practice} remember far back.
+
+Training uses a corpus sentence such as \emph{the students finished their papers}. At every step the model predicts a distribution, and the loss is the negative log probability of the actual next word: after \emph{the}, we want $P(\text{students})$ high; after \emph{the students}, $P(\text{finished})$ high; and so on. Even if the model gave \emph{students} a low probability, we feed the true word \emph{students} as the next input --- this is \textbf{teacher forcing}. Summing the per-step losses gives
+\begin{equation}
+J(\theta) = \frac{1}{T}\sum_{t=1}^{T} J^{(t)}(\theta) = \frac{1}{T}\sum_{t=1}^{T} -\log \hat{y}^{(t)}_{x_{t+1}},
+\end{equation}
+which is the negative log probability of the sentence --- directly related to perplexity.
+
+\subsection{Vanishing and exploding gradients}
+Can the first state $h^{(1)}$ influence the loss at step 4? Backpropagation applies the chain rule through every intermediate state:
+\begin{eqbox}
+\begin{equation}
+\frac{\partial J^{(4)}}{\partial h^{(1)}} = \frac{\partial h^{(2)}}{\partial h^{(1)}}\cdot\frac{\partial h^{(3)}}{\partial h^{(2)}}\cdot\frac{\partial h^{(4)}}{\partial h^{(3)}}\cdot\frac{\partial J^{(4)}}{\partial h^{(4)}} .
+\end{equation}
+\end{eqbox}
+Far-back gradients are long products. If many factors are large (10, 20, 100), the product explodes: \textbf{exploding gradients} make training unstable. Because parameters are usually initialised from a small Gaussian near zero, the factors are more often below one, and the product shrinks towards zero: \textbf{vanishing gradients} mean the model barely learns from distant words. Both are bad. Consider: \emph{When she tried to print her \textbf{tickets}, she found the printer was out of toner. She went to the stationery store to buy more toner. It was overpriced. She finally printed her \underline{\hspace{1.5em}}.} The RNN can \emph{represent} the dependency on \emph{tickets}, but it cannot \emph{learn} it. In machine-learning terms, RNNs are excellent on \textbf{representability} and terrible on \textbf{learnability}.
+
+\section{LSTMs and GRUs}
+\textbf{Long short-term memory (LSTM)} networks, from the late 1980s and 1990s, and \textbf{gated recurrent units (GRUs)} increase learnability by reducing vanishing gradients. The abstraction: think of an RNN as a computer. When input arrives, a real computer makes small changes to its memory; the simple RNN \emph{rewrites} the whole memory $h^{(t)}$ at every step, and uses the same vector both to maintain history and to produce the output.
+
+The LSTM makes two changes. First, it splits the two roles into a \textbf{cell state} $c_t$ (maintains the history) and a \textbf{hidden state} $h_t$ (determines the output). Second, it changes memory \emph{selectively}, the way good class notes record only the salient points: \emph{write} selectively, \emph{read} selectively and \emph{forget} (better: \emph{retain}) selectively. Selectivity is implemented with \textbf{gates}: a hardware gate passes its input when it is 1 and blocks it when it is 0; an LSTM gate is a continuous version, a number between 0 and 1 computed with a sigmoid from the previous state and the current input:
+\begin{eqbox}
+\begin{align}
+f_t &= \sigma(W_f h_{t-1} + U_f x_t + b_f) && \text{forget (retain) gate}\\
+i_t &= \sigma(W_i h_{t-1} + U_i x_t + b_i) && \text{input gate}\\
+o_t &= \sigma(W_o h_{t-1} + U_o x_t + b_o) && \text{output gate}\\
+\tilde{c}_t &= \tanh(W_c h_{t-1} + U_c x_t + b_c) && \text{candidate cell state}\\
+c_t &= f_t \odot c_{t-1} + i_t \odot \tilde{c}_t && \text{new cell state}\\
+h_t &= o_t \odot \tanh(c_t) && \text{new hidden state}
+\end{align}
+\end{eqbox}
+Here $\odot$ is the \textbf{Hadamard} (element-wise) product. The candidate $\tilde{c}_t$ is what a simple RNN would have written; the LSTM writes only the part admitted by $i_t$ and retains the part of the old cell admitted by $f_t$. A higher forget-gate value means \emph{more} retention, which is why ``retain gate'' is the more honest name.
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[g/.style={circle,draw=BFnavy,fill=white,inner sep=1pt,minimum size=0.55cm,font=\small},gate/.style={BFlayer,minimum width=0.9cm,font=\sffamily\scriptsize}]
+\draw[rounded corners=8pt,fill=BFteal!5,draw=BFteal] (-0.4,-1.9) rectangle (8.4,1.6);
+\node[font=\sffamily\scriptsize,anchor=east] (cin) at (-0.6,1.0) {$c_{t-1}$}; \node[font=\sffamily\scriptsize,anchor=west] (cout) at (8.6,1.0) {$c_t$};
+\node[g] (m1) at (1.5,1.0) {$\odot$}; \node[g] (p1) at (4.5,1.0) {$+$}; \node[g] (m2) at (4.5,-0.1) {$\odot$};
+\node[g] (m3) at (7.0,-0.6) {$\odot$}; \node[gate,fill=BFamber!15,draw=BFamber] (th) at (7.0,0.45) {tanh};
+\node[gate,fill=BFred!12,draw=BFred] (f) at (1.5,-1.2) {$f_t$}; \node[gate,fill=BFgreen!12,draw=BFgreen] (i) at (3.3,-1.2) {$i_t$};
+\node[gate,fill=BFblue!12,draw=BFblue] (ct) at (4.5,-1.2) {$\tilde{c}_t$}; \node[gate,fill=BFviolet!12,draw=BFviolet] (o) at (5.9,-1.2) {$o_t$};
+\draw[BFarrow] (cin) -- (m1); \draw[BFarrow] (m1) -- (p1); \draw[BFarrow] (p1) -- (cout);
+\draw[BFarrow] (f) -- (m1); \draw[BFarrow] (i) |- (m2); \draw[BFarrow] (ct) -- (m2); \draw[BFarrow] (m2) -- (p1);
+\draw[BFarrow] (6.2,1.0) -- (th); \draw[BFarrow] (th) -- (m3); \draw[BFarrow] (o) -| (m3);
+\draw[BFarrow] (m3) -- (8.6,-0.6) node[right,font=\sffamily\scriptsize] {$h_t$};
+\node[font=\sffamily\scriptsize,anchor=east] at (-0.6,-1.6) {$h_{t-1},\,x_t$};
+\draw[BFline,BFgray] (-0.6,-1.6) -- (5.9,-1.6); \foreach \x in {1.5,3.3,4.5,5.9} \draw[BFline,BFgray] (\x,-1.6) -- (\x,-1.45);
+\end{tikzpicture}
+\end{adjustbox}
+\caption[The LSTM cell]{\textbf{The LSTM cell.} The cell state (top line) is changed only additively, through the forget gate $f_t$ and the gated candidate $i_t\odot\tilde{c}_t$; the output gate decides how much of it to expose as $h_t$.}\label{fig:2-lstm}
+\end{figure}
+
+\subsection{Why the LSTM vanishes less}
+The key is the additive update $c_t = f_t\odot c_{t-1} + i_t\odot\tilde{c}_t$. Differentiating with respect to $c_{t-1}$ produces several terms, one of which is simply $f_t$, the value of the forget gate. If $f_t$ stays close to 1, the factor $\partial c_t/\partial c_{t-1}$ is not much smaller than one, and the long product need not vanish. The practical trick is to initialise the forget-gate bias $b_f$ high (1 or 2): the sigmoid is then close to 1 at the start of training, gradients flow, and the model can later learn what to forget. Empirically this works.
+
+\subsection{The GRU}
+In 2014 another group --- apparently independently --- proposed the \textbf{GRU}, a simpler cousin of the LSTM. It drops the separate cell state, keeping only $h_t$, and ties the forget and input decisions: if 20\% is being forgotten, 20\% should be written. A single \textbf{update gate} $u_t$ replaces the two:
+\begin{eqbox}
+\begin{equation}
+h_t = (1-u_t)\odot h_{t-1} + u_t\odot\tilde{h}_t .
+\end{equation}
+\end{eqbox}
+It avoids vanishing gradients by the same logic, with fewer parameters and slightly faster training. LSTMs were not popular when they were invented; they became central in roughly 2014--2015 to 2017--2018, after word2vec, when RNNs proved insufficient --- until what happened in 2017--2018 (the Transformer) reduced their importance.
+
+\begin{lessonbox}{The ladder of models}
+A fixed-window model is much worse than an RNN, and an RNN much worse than an LSTM or GRU --- yet none of them reliably remembers a word 100 steps back. Still, we have removed sparsity and achieved the all-preceding-words objective, at least in principle. Transformers, next, do better still.
+\end{lessonbox}
+
+\section{Generating Text: Decoding Strategies}
+A trained LM gives, at every step, a distribution over the next word from a $V$-way softmax. The scores that go into the softmax are called \textbf{logits} (higher logit, higher probability) --- a term that will matter later in the course. How do we turn distributions into an actual sentence?
+
+\subsection{Autoregressive generation}
+The simplest idea is to \textbf{sample} a word from the distribution at each step. But there is a design flaw if we only pass the hidden state forward: suppose we sample \emph{police} instead of \emph{students}. The next state depends only on the previous state, not on the word actually sampled, so the model cannot adapt to its own choice. The fix is to feed the embedding of the generated word as the next input, starting from \texttt{BOS} and stopping at \texttt{EOS}. Models that take their own output as the next input are \textbf{autoregressive}. Now the first output is $P(w_1)$, the second $P(w_2\mid w_1)$ (conditioned on the word actually generated), the third $P(w_3\mid w_1,w_2)$ --- the history is in the state and the latest word is explicit --- and multiplying them recovers the sentence probability.
+
+\subsection{Sampling versus greedy decoding}
+\textbf{Pure sampling} has a serious problem: every token in the vocabulary is an option at every step. A word with probability $10^{-5}$ will eventually be sampled in a long essay; because the distribution is heavy-tailed, the many bad words together carry considerable mass. Once a bad word is generated it becomes input, and the sentence derails.
+
+\textbf{Greedy decoding} (take the arg-max at every step) has no diversity --- exactly one output per prompt --- and, more importantly, step-wise greed is not even what we want. We want the most probable \emph{sentence}, and the step-wise approximation is poor: the model will never begin a sentence with a low-probability word, and will prefer many common words to one rare word.
+
+\subsection{Beam search}
+The exact arg-max over sentences of length $n$ means examining $V^n$ candidates, which is never practical. \textbf{Beam search}, the standard AI solution, keeps the $B$ best prefixes, expands each over the vocabulary, and again keeps the best $B$.
+
+\begin{figure}[htbp]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[n/.style={BFlayer,minimum width=1.7cm,font=\sffamily\scriptsize},k/.style={n,fill=BFgreen!15,draw=BFgreen},d/.style={n,fill=BFgray!8,draw=BFgray!60,text=BFgray}]
+\node[n,fill=BFnavy!10,draw=BFnavy] (s) at (0,0) {\texttt{BOS}};
+\node[k] (the) at (3,1.1) {the \quad .5}; \node[k] (a) at (3,0) {a \quad .3}; \node[d] (ex) at (3,-1.1) {exams \quad .1};
+\node[k] (ts) at (7,1.6) {the students \;$.5\times.6=.30$}; \node[d] (te) at (7,0.8) {the exam};
+\node[k] (as) at (7,-0.0) {a student \;$.3\times.8=.24$}; \node[d] (ae) at (7,-0.8) {a exam};
+\draw[BFarrow] (s) -- (the); \draw[BFarrow] (s) -- (a); \draw[BFarrow,BFgray!60] (s) -- (ex);
+\draw[BFarrow] (the) -- (ts); \draw[BFarrow,BFgray!60] (the) -- (te); \draw[BFarrow] (a) -- (as); \draw[BFarrow,BFgray!60] (a) -- (ae);
+\node[font=\sffamily\scriptsize,text=BFgray] at (3,-1.75) {pruned to beam $B=2$};
+\node[font=\sffamily\scriptsize,text=BFgray] at (7,-1.45) {keep the best 2, expand again};
+\end{tikzpicture}
+\end{adjustbox}
+\caption[Beam search with beam size 2]{\textbf{Beam search with beam size 2}, using the lecture's numbers: \emph{the students} ($0.5\times0.6=0.30$) and \emph{a student} ($0.3\times0.8=0.24$) survive; every other prefix is discarded.}\label{fig:2-beam}
+\end{figure}
+
+Beam search is better than greedy, but it is expensive (every step looks at the whole vocabulary for every prefix in the beam), it also lacks diversity, and it showed a startling failure: \textbf{repetition}. In an ICLR~2020 paper (Holtzman et al., ``The Curious Case of Neural Text Degeneration''), a state-of-the-art model was given the context \emph{In a shocking finding, scientists discovered a herd of unicorns living in a remote, previously unexplored valley\dots\ Even more surprising to the researchers was the fact that the unicorns spoke perfect English.} The beam-search continuation began plausibly and then looped (``\dots\ the Universidad Nacional Autónoma de México (UNAM) and the Universidad Nacional Autónoma de México \dots''), repeating for as long as it was allowed to run.
+
+\subsection{Repetition penalties}
+The obvious fix: if a token has already occurred, reduce its logit. A \textbf{presence penalty} scales down the logit of any token already present; a \textbf{frequency penalty} scales it by the number of times it has occurred; a \textbf{repetition penalty} is a related variant.
+
+\subsection{Highest probability is not the goal}
+The more interesting finding was that \emph{the highest-probability output is not the most desirable one}. When the researchers asked the model for the probability of real human text, the model's own beam-search output had consistently very high probability, while human text fluctuated between high and quite low. Humans do not always say the most obvious thing --- that would be boring --- nor random things; they alternate between the obvious and the surprising. So the beam-search \emph{objective} itself is wrong. We want output that is still reasonably probable, slightly creative, and efficient to produce.
+
+\subsection{Top-$k$, top-$p$ and temperature}
+Combine the diversity of sampling with the safety of max.
+\begin{itemize}
+\item \textbf{Top-$k$ sampling.} Keep the $k$ most probable tokens (say 10--40), renormalise their probabilities to sum to one, and sample from them. Larger $k$ is more diverse but riskier; smaller $k$ is safer but more generic.
+\item \textbf{Top-$p$ (nucleus) sampling.} A fixed $k$ fits no distribution well. After \emph{He believes that you will never \underline{\hspace{1em}}}, almost anything can follow (a \emph{flat} distribution); after \emph{The name of the first Indian prime minister was \underline{\hspace{1em}}}, there are very few options (a \emph{peaky} one). Instead of cutting at a fixed count, cut at a cumulative probability: sample from the smallest set of tokens whose total probability reaches $p$ (e.g.\ $p=0.8$). Peaky distributions yield few candidates, flat ones many.
+\item \textbf{Temperature sampling.} Divide the logits by a temperature $T$ before the softmax:
+\begin{eqbox}
+\begin{equation}
+P(w) = \frac{\exp(z_w/T)}{\sum_{v\in V}\exp(z_v/T)} .
+\label{eq:2-temp}
+\end{equation}
+\end{eqbox}
+$T=1$ leaves the distribution unchanged; $T>1$ flattens it towards uniform (more randomness); $T<1$ sharpens it (more conservative).
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=\linewidth,height=4.8cm,bar width=6pt,ymin=0,ymax=0.85,
+ symbolic x coords={exams,laptops,books,bags,minds,doors,trees},xtick=data,x tick label style={font=\sffamily\scriptsize},
+ yticklabel style={font=\sffamily\scriptsize},ylabel={probability},ylabel style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.98,0.97)},anchor=north east},axis lines*=left,enlarge x limits=0.08]
+\addplot[fill=BFteal!70,draw=BFteal] coordinates {(exams,0.7664) (laptops,0.1837) (books,0.0440) (bags,0.0045) (minds,0.0011) (doors,0.0003) (trees,0.0000)};
+\addplot[fill=BFamber!70,draw=BFamber] coordinates {(exams,0.6471) (laptops,0.2380) (books,0.0876) (bags,0.0177) (minds,0.0065) (doors,0.0024) (trees,0.0007)};
+\addplot[fill=BFviolet!60,draw=BFviolet] coordinates {(exams,0.4284) (laptops,0.2599) (books,0.1576) (bags,0.0708) (minds,0.0430) (doors,0.0261) (trees,0.0143)};
+\legend{$T=0.7$,$T=1$,$T=2$}
+\end{axis}
+\end{tikzpicture}
+\caption[How temperature reshapes a next-token distribution]{\textbf{How temperature reshapes a next-token distribution.} The same illustrative logits for \emph{the students opened their \underline{\hspace{0.8em}}} passed through Equation~\eqref{eq:2-temp}: low $T$ concentrates mass on \emph{exams}; high $T$ spreads it towards unlikely words. (Illustrative logits $z=(3,2,1,-0.6,-1.6,-2.6,-3.8)$ chosen for this book, not from the lecture.)}\label{fig:2-temp}
+\end{figure}
+
+\begin{tipbox}{What production systems actually do}
+The three ideas are orthogonal and are usually combined: \textbf{top-$p$ with temperature, plus a repetition penalty}. Temperature acts smoothly on token probabilities; repetition penalties also act on probabilities but target repetition; top-$p$ acts on the \emph{set} of admissible tokens, keeping bad words out of the output.
+\end{tipbox}
+
+\begin{table}[htbp]\centering\small
+\caption[Decoding strategies compared]{\textbf{Decoding strategies compared.}}\label{tab:2-decoding}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash\bfseries}p{0.2\linewidth}LL@{}}
+\toprule
+\textsf{\textbf{Strategy}} & \textsf{\textbf{Strength}} & \textsf{\textbf{Weakness}}\\
+\midrule
+Pure sampling & Diverse output & Heavy tail: eventually samples a bad token and derails\\
+Greedy & Usually sensible tokens & No diversity; step-wise max $\neq$ most probable sentence\\
+Beam search & Better sentence probability than greedy & Expensive; little diversity; repetition loops; wrong objective\\
+Top-$k$ & Diversity without the tail & A fixed $k$ suits neither flat nor peaky distributions\\
+Top-$p$ (nucleus) & Adapts the candidate set to the distribution & Still needs a choice of $p$\\
+Temperature & Smoothly trades safety for creativity & Alone, does not remove bad tokens\\
+Repetition penalty & Stops loops & Can suppress legitimately repeated words\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why can't we simply estimate next-word probabilities by counting?}
+Because of sparsity: for any useful context length, most prefixes never occur in any corpus, so the counts are zero or unreliable; and new sentences and words keep appearing.
+\end{qabox}
+\begin{qabox}{Why take the $k$-th root in perplexity?}
+It is the geometric mean of the per-token probabilities. It normalises for length, so a short sentence is not favoured simply for having fewer factors, and it avoids numerical underflow when combined with logarithms.
+\end{qabox}
+\begin{qabox}{What does negative sampling prevent?}
+Without negatives the objective is maximised by making every word--context score high, and the embeddings degenerate. Random negatives force true pairs to score higher than random ones.
+\end{qabox}
+\begin{qabox}{Why does an LSTM suffer less from vanishing gradients than a simple RNN?}
+Its cell state is updated additively, so $\partial c_t/\partial c_{t-1}$ contains the forget-gate value $f_t$ directly; keeping $f_t$ near 1 (for example by initialising its bias high) keeps the long product from collapsing to zero.
+\end{qabox}
+\begin{qabox}{Why is top-$p$ preferred to top-$k$?}
+The right number of candidates depends on the context. Top-$p$ cuts by cumulative probability, so it keeps few tokens when the distribution is peaky and many when it is flat.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item A language model gives sentence probabilities or next-token probabilities; the chain rule makes them equivalent.
+\item $N$-gram models trade sparsity (large $N$) against crude approximation (small $N$) and cannot capture long-range dependencies.
+\item Perplexity, the inverse geometric-mean probability, is the weighted branching factor of the next decision; lower is better.
+\item Word2vec's dense embeddings remove sparsity and encode relations as directions.
+\item RNNs handle any length by parameter tying but suffer vanishing gradients; LSTMs and GRUs mitigate this with gates and additive memory.
+\item Decoding matters: modern systems combine top-$p$, temperature and repetition penalties because the most probable text is not the most human-like text.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item $N$-gram LM $=$ chain rule $+$ $(N-1)$-th order Markov assumption.
+\item $PP(W)=P(W)^{-1/k}$; minimise perplexity, not probability.
+\item You shall know a word by the company it keeps: CBOW sums context, skip-gram scores each context word.
+\item Representability is not learnability.
+\item $c_t=f_t\odot c_{t-1}+i_t\odot\tilde c_t$ is the line that saves the gradient.
+\item Never decode with pure sampling or plain beam search for open-ended text; use top-$p$ + temperature + repetition penalty.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item Show that a model of next-word probabilities defines sentence probabilities, and that a model of sentence probabilities (over all prefixes) defines next-word probabilities.
+\item A model assigns each of the 5 tokens of a test sentence probability $0.2$. What is its perplexity on the sentence?
+\item Why is concatenation, not addition, used to combine word vectors in the fixed-window neural LM?
+\item With logits $z=(2,1,0)$, compute the softmax at $T=1$ and at $T\to 0$.
+\item In top-$p$ sampling with $p=0.8$, which tokens are kept for the distribution $(0.5,0.25,0.15,0.1)$?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item Next-word to sentence: multiply by the chain rule (Equation~\ref{eq:2-chain}). Sentence to next-word: $P(w_n\mid w_{<n}) = P(w_{\le n})/P(w_{<n})$, where $P(w_{<n})$ is the probability of the prefix (the marginal over all continuations).
+\item $PP=(0.2^5)^{-1/5}=5$.
+\item Order matters for next-word prediction (an article signals a noun), and addition would lose it; for a fixed window, concatenation preserves position.
+\item At $T=1$: $\approx(0.665,0.245,0.090)$. As $T\to0$ the distribution becomes one-hot on the first token (greedy decoding).
+\item Cumulative mass: $0.5$, $0.75$, $0.90$. The smallest set reaching $0.8$ is the first three tokens; they are renormalised to $(0.556,0.278,0.167)$.
+\end{enumerate}

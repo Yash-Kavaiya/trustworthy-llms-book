@@ -1,0 +1,248 @@
+\chapter{Watermarking I: Detecting AI-Generated Text}\label{ch:14}
+
+\begin{BFoverview}
+How do we know whether a piece of text was written by a human or by an AI? This chapter opens the watermarking part of the course by motivating the question with judges citing fake AI-generated orders, AI-generated news sites, allegations that one model was distilled from another, model collapse from training on AI output, and AI-written assignments, papers and reviews. It then surveys the answers in order of strength. \textbf{Passive detectors} such as GPTZero and Pangram classify text after the fact, but base models and trained ``humanizers'' fool them, and a classifier's verdict is a guess, not a proof. \textbf{Black-box watermarks} modify text after generation --- Unicode spaces, homoglyphs, ligatures, word substitutions --- and are either easy to remove or again rest on a classifier. \textbf{White-box watermarks} change generation itself: the chapter builds the green--red list watermark of Kirchenbauer et al.\ from a hard version to a soft logit bias, and derives the $z$-test that turns a count of green tokens into a statistical proof.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Explain why identifying AI-generated text matters for law, news, model provenance, training data, education and science.
+\item Distinguish embedded instructions, passive detection and watermarking; define zero-bit watermarks and payload.
+\item Describe the quality--detectability--robustness trade-off and related tasks such as steganography.
+\item Explain how GPTZero and Pangram work and how base models and humanizers defeat them.
+\item Describe format-based and lexical black-box watermarks and their weaknesses.
+\item Derive the hard and soft green--red watermarks and the $z$-score detector.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{Why It Matters: Law}
+A US judge threw out lawyers on both sides because they had used AI in their filings, and cancelled the trial. Closer home, India's Supreme Court was angered when a junior judge cited fake, AI-generated orders. What should a court do? Exactly what a student in the class suggested: set norms. The Supreme Court released draft rules (as of June 2026) on where AI may be used: with disclosure, AI may help find related cases or improve language, but not decide cases, determine bail or pass judgments. Judges must honour the rules --- but how would anyone police them? How do we know that a judge who disclosed no AI use did not use AI? How do we know that text was written by a human?
+
+\section{Fake News and AI Slop}
+Fake news is old, but AI-generated slop in text, images and video has surged. People have built businesses on it: a Serbian entrepreneur bought abandoned news sites and filled them with AI-generated content to collect advertising revenue. According to NewsGuard, more than 2{,}000 AI-generated news sites operate, publishing in at least 16 languages. Readers expect news to be accurate; AI-generated news blurs reality, erodes public trust and causes real harm --- political narratives built on misinformation (as since Cambridge Analytica), false advertising, and worse. The simplest thing a reader wants is to know whether an article was written by a human or an AI.
+
+\section{Model Provenance and Distillation}
+When DeepSeek appeared in December 2024 it was hailed as proof that frontier AI was not reserved for a select few --- and Nvidia's stock briefly fell. Later came allegations, which the lecture does not adjudicate, that it was distilled from ChatGPT: users reported that it sometimes said ``I am ChatGPT'' or ``because I am programmed by OpenAI''. One natural test is to compare responses. But self-identification is easy to fix: search the pre-training data for keywords such as ``OpenAI'' and ``ChatGPT'' and sanitise it. If, instead, we could \emph{prove} that text was written by LLM$_1$, finding that text in the training data of LLM$_2$ would prove that LLM$_2$ was trained on LLM$_1$'s output.
+
+\section{Model Collapse}
+People now talk about recursive training: AI generating the data on which the next AI is trained. A well-known Nature paper trained model 0 on human data 0, used it to generate data 1, trained model 1 on that, and so on. Is model $n$ better or worse than model 0? Most of the class said worse, and they were right. Training on your own output amplifies your strengths and your mistakes: the model becomes confident in a narrow region, the tails of the original distribution disappear and diversity collapses.
+
+\begin{definitionbox}{Model collapse}
+Repeated training on model-generated data narrows the learned distribution: rare parts of the original content distribution vanish, and later generations become more confident but less diverse.
+\end{definitionbox}
+So anyone building a new model wants to be sure that its pre-training data is human-generated, and to remove AI-generated text --- which requires detecting it.
+
+\section{Education and Science}
+Students use, and misuse, AI for essays, code and translation homework, bypassing the learning itself. Professors respond in different ways --- some allow AI for everyone, some try to remove it entirely --- but catching a student who submitted AI work requires knowing that it was AI work. Science has its own slop: the lecturer cites about 60{,}000 abstracts submitted to ICLR and 45{,}000 papers to AAAI this year, partly because many people do AI research, but also because AI writes papers --- frontier-lab researchers say one can go from idea to paper in a week with auto-scientist agents. One person wrote 100 AI papers; an AI detector found 100 hallucinated citations in NeurIPS 2025 accepted papers. We now have AI-written papers with AI-written reviews, read with AI.
+
+\section{Embedded Instructions}
+ICML 2026 tried a clever experiment to detect LLM use in reviewing. It watermarked submitted PDFs with hidden instructions telling an LLM to include specific phrases in the review --- innocuous, randomly chosen, repeated, and different for each paper. If those phrases appeared, the review was LLM-written.
+
+\begin{warningbox}{An embedded instruction works once}
+It requires that the student (or reviewer) be unaware of any AI detection, miss the instruction, and not carefully read or sanitise the generated answer. Once one person notices and tweets about it, everyone knows, so the trick cannot be repeated at ICML 2027. It is also not foolproof in the other direction: a human could, by sheer luck, write the same phrases, though the probability is very low.
+\end{warningbox}
+
+\section{Detectors, Watermarks and Regulation}
+\textbf{AI detectors} --- GPTZero (``AI detector made to preserve what's human''), Pangram (``an AI detector that actually works'') --- classify text after it has been generated. \textbf{Watermarking} is different: text is \emph{generated} in a way that lets it later be detected as LLM-generated, ideally without distorting meaning, readability or fluency. Google already watermarks Gemini output, and Anthropic has said it will watermark Claude; to the lecturer's knowledge OpenAI does not yet. Regulation is pushing too: the EU AI Act's transparency rules require AI-generated content to be identifiable, nudging labs towards watermarking, metadata tagging or disclosure labels. IIT Delhi is also considering requiring disclosure of AI use, which watermark checks would make enforceable.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/info_three.jpg}
+\caption[Three ways to tell whether AI wrote it]{\textbf{Three ways to tell whether AI wrote it}, the three sections of this chapter.}\label{fig:14-three}
+\end{figure}
+
+\section{What Is a Watermark?}
+A student asks the LLM for an assignment. A \textbf{watermarking algorithm} generates or modifies the text so that an accompanying \textbf{watermark detector} can later say yes, this was written by the LLM, or no.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize,node distance=6mm]
+\node[BFcard,fill=BFgray!15] (p) {student prompt};
+\node[BFcard,fill=BFamber!15,right=of p] (l) {LLM};
+\node[BFcard,fill=BFteal!12,right=of l,align=center] (w) {watermarked\\decoding algorithm};
+\node[BFcard,fill=BFnavy!8,below=of l] (t) {generated text};
+\node[BFcard,fill=BFviolet!12,right=of t,align=center] (d) {watermark\\detector};
+\node[BFcard,fill=BFred!10,right=of d] (y) {yes / no};
+\draw[BFarrow] (p)--(l); \draw[BFarrow,<->] (l)--(w); \draw[BFarrow] (l)--(t); \draw[BFarrow] (t)--(d); \draw[BFarrow] (d)--(y);
+\end{tikzpicture}
+\caption[Watermarking]{\textbf{Watermarking}: generate text so that a paired detector can later identify it.}\label{fig:14-wm}
+\end{figure}
+
+\begin{definitionbox}{Zero-bit watermark and payload}
+A watermark that only answers human versus AI is \textbf{zero-bit}. One can also embed more information --- which LLM generated the text, or a secret message --- called the \textbf{payload}. Algorithms differ for the two cases.
+\end{definitionbox}
+It is also a cat-and-mouse game: once students know a detector may be used, they do the least work needed to evade it. Attacks depend on how easy the watermark is to remove and on what the attacker knows --- white-box (access to the LLM and the algorithm) or black-box --- as in adversarial robustness.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\small]
+\fill[BFred!65] (0,0) -- (4,0) -- (2,3.2) -- cycle;
+\node[above] at (2,3.2) {Detectability};
+\node[below left] at (0,0) {Quality};
+\node[below right] at (4,0) {Robustness};
+\end{tikzpicture}
+\caption[A three-way trade-off]{\textbf{A three-way trade-off.} Privacy (Chapters~\ref{ch:6}--\ref{ch:8}) traded trustworthiness against quality; watermarking adds robustness to an attacker. A scheme may have high quality and detectability yet be easy to attack, or be robust at a cost in quality.}\label{fig:14-tri}
+\end{figure}
+
+\section{Related Tasks}
+\begin{table}[htbp]\centering\small
+\caption{Steganography versus watermarking.}\label{tab:14-steg}
+\begin{tabularx}{\linewidth}{>{\bfseries}l L L}
+\toprule
+Feature & Steganography & Watermarking \\
+\midrule
+Main goal & secret communication & copyright and ownership protection \\
+Robustness & must avoid detection, but often breaks if the file is modified & needs high robustness to survive editing, compression or cropping \\
+Payload & usually larger: carries a complete hidden message & usually small: an ID, logo or signature \\
+\bottomrule
+\end{tabularx}
+\end{table}
+Other relatives: \textbf{cryptography} scrambles a message so it is unreadable; \textbf{fingerprinting} or traitor tracing embeds a unique invisible identifier per buyer --- a different copy of a film for each cinema --- to trace a leak; \textbf{tamper detection} embeds a fragile mark that breaks as soon as the file is altered. Our task is simply watermarking.
+
+\section{Passive Detection: GPTZero}
+In passive detection, the LLM does its job untouched, and the teacher runs a detector on the submission. Students in the class could often tell AI text by its mannerisms: a repeated writing style, em dashes (which some humans have stopped using for fear of being taken for AI), no typos or grammatical mistakes. To build a detector: create a dataset and train a binary classifier from text to \{AI, human\}.
+
+\textbf{GPTZero} starts from an intuition about \textbf{perplexity}. Human text is a mix: filler words are highly predictable, but every so often comes an unlikely word, because humans communicate interesting things. AI text is consistently high-probability. GPTZero also measures \textbf{burstiness}: humans mix short and long sentences, AI writes flat sentence lengths. It scores each sentence for ``AI-ness'' and combines the scores into a document score.
+
+\begin{notebox}{An attribution slip}
+The lecture says GPTZero came out of the University of Maryland and was bought by Grammarly. GPTZero was created by Edward Tian, then a Princeton student, and remains an independent company; the University of Maryland is instead known for the green--red watermark later in this chapter.
+\end{notebox}
+
+\section{Pangram}
+\textbf{Pangram} began with clustering stylistic patterns using RoBERTa-large: favourite words (\emph{aspect, challenges, delve, enhance, tapestry, testament, authentic, comprehensive, crucial, significant, transformative}), phrasings (``it is important to note'', ``not only \dots but also'', ``paving the way''), perfect spelling and grammar, complex sentences, very organised paragraphs, neat introductions and conclusions. It later moved to an LLM fine-tuned with LoRA to label every word as human, AI-generated or AI-assisted --- the last for text that AI merely polished.
+
+A causal LM cannot see the words after the one it is labelling. Bidirectional encoders such as BERT can, but are not available at the scale of causal LMs. Pangram's fix is simple: repeat the sentence twice, so that when labelling the second copy the model has already seen the whole sentence. It adds segment-level predictions, CRF (conditional random field) decoding, sliding windows and hard negatives.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_2395.jpg}
+\caption[Pangram's word-level predictor]{\textbf{Pangram's word-level predictor}: the sentence is fed twice so that the causal LM labels each word having seen the full sentence. (Lecture slide at \vlink{2395}{39:55}.)}\label{fig:14-pangram}
+\end{figure}
+
+\section{Which Detector Works Better?}
+It depends on who runs the experiment. As in healthcare research, where funding sources must be disclosed, conflicts of interest matter. Pangram tested both on GPT-5 output and reported that Pangram detected everything with 100\% probability and GPTZero almost nothing; GPTZero's own tests concluded that, while Pangram's latest model was better at creative writing, GPTZero still delivered the strongest overall performance. A neutral 2026 study found their error rates reasonably similar.
+
+Then a CMU paper found something striking: to these detectors, text from \textbf{base models} looks human, while text from \textbf{aligned (instruct) models} looks like AI. Text from Llama base was scored as human by both detectors; Llama Instruct text was flagged as AI 75--80\% of the time. This fits the intuition that alignment narrows the space of answers and reduces creativity.
+
+\section{Humanizers and the Limits of Detection}
+That observation suggests an attack. Generating directly with a base model gives poor text, since open base models (Llama, Qwen) are not frontier-quality. Instead, let ChatGPT or Claude write the first draft, then paraphrase it with a model derived from a base model. Base models cannot follow instructions, so \emph{train} a humanizer: collect human text $h_i$, ask a strong AI to paraphrase it into AI text $a_i$, and fine-tune the base model on the reversed pairs $a_i\to h_i$. Apply it iteratively, $x^{(0)}\to x^{(1)}\to\dots\to x^{(N)}$. This easily defeated the detectors.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{FIGDIR/slide_2945.jpg}
+\caption[Humanization by iterative paraphrasing]{\textbf{Humanization by iterative paraphrasing}: data collection by AI paraphrase of human text, minimal fine-tuning of a base model on the inverted pairs, then repeated paraphrasing. (Lecture slide at \vlink{2945}{49:05}.)}\label{fig:14-human}
+\end{figure}
+
+\begin{warningbox}{A detector's verdict is a guess, not a proof}
+Off-the-shelf detectors are post-facto and work on any AI, with no change to generation. But they are fragile on out-of-distribution text and paraphrase attacks, must keep up as LLMs evolve, and students can test their text against them. Above all, ``a classifier says 0.9 AI'' cannot settle a dispute: the student can say ``I could be in the 10\%.'' Whether raising the temperature evades them is untested; it makes text more diverse, not necessarily more human. Quality is perfect, since the text is untouched, but detectability and robustness are shaky.
+\end{warningbox}
+
+\section{Black-Box Watermarking: Spaces and Homoglyphs}
+In \textbf{black-box watermarking}, the provider's LLM generates text and then a separate step inserts a watermark before the text is returned. Visual watermarks are easy --- overlay a mark on an image --- but text has no direct analogue: writing ``This is LLM-generated text'' or ``As a large language model, I do not have emotions'' is trivially deleted.
+
+\textbf{UniSpaCh} exploits the many Unicode spaces beyond the common ASCII 0x20. Each inter-word gap encodes two bits: a normal space for 00, thin + normal for 01, six-per-em + normal for 10, hair + normal for 11. As long as the text is unchanged, the payload can be high. \textbf{Homoglyph substitution} uses look-alike code points: capital C is U+0043, but U+216D (the Roman numeral) looks the same; likewise L, U+004C versus U+216C. Replacing every possible character is jarring; replacing only vowels, only consonants, or alternating ones looks reasonable, and each confusable symbol can carry a bit. A student could claim to use an odd capital P now and then --- but not for many characters in a predictable pattern.
+
+\section{Ligatures and the Format-Based Trade-off}
+For printed text, \textbf{PrintMark} uses ligatures --- single glyphs for two or more letters, such as \emph{fi} and \emph{fl}, much as Hindi combines consonants into a conjunct. Replacing every (or every alternate) substring that has a ligature with the ligature leaves a mark only a careful eye can see.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{FIGDIR/slide_3670.jpg}
+\caption[Watermarks for printed text]{\textbf{Watermarks for printed text}: replacing \emph{fi} and \emph{fl} with their ligatures. (Lecture slide at \vlink{3670}{61:10}.)}\label{fig:14-lig}
+\end{figure}
+These \textbf{format-based} watermarks leave the text exactly as the LLM wrote it, so quality is perfect; detection is easy, by looking for specific code points; and once found, the proof is strong. But robustness is very weak: a quick search and replace of unusual Unicode removes them.
+
+\section{Lexical Substitution}
+Word substitution goes deeper. \textbf{DeepTextMark} picks a word, say \emph{shouting}, finds its nearest neighbours in word2vec space with the same part of speech, proposes sentences with each, checks with a sentence encoder that meaning is preserved and that grammar is correct, and picks the best --- ``when the \emph{yelling} ended, the bill passed''. Detection is a BERT-based classifier trained on marked and unmarked text, which works better as the text grows longer. word2vec's non-contextual similarity hurt quality, so later work used BERT: masking the word alone lets the model say anything, so the full sentence is given once and then repeated with the mask --- the same trick as Pangram.
+
+\begin{warningbox}{Back to classifiers}
+Whenever an ML classifier decides whether text was watermarked, an honest student can again say ``my assignment was written by me.'' Format-based watermarks give proof but are easy to remove; lexical and sentence-level ones are harder to remove but give no proof.
+\end{warningbox}
+
+\section{Towards a Proof: White-Box Watermarking}
+We want a mathematical proof, not a classifier's guess. It cannot be deterministic --- whatever text the model writes, a human could in principle have written --- but it should be probabilistic, with the chance that a human produced it tending to zero, and growing stronger as the text gets longer. Substituting one or two random words or characters will not do. \textbf{White-box watermarking} changes generation itself: a verifiable, ideally secret signal, not a special token. Temperature is not the answer: it is in the user's control and only reshapes the distribution; what was possible at one temperature remains possible at another (absent top-$p$ or top-$k$).
+
+The idea, from Kirchenbauer et al.\ (the ICML 2023 best paper): make a small change to the LLM's choice at every generation step, so that some event has probability above 0.5 at every step; then confidence grows with length.
+
+\section{The Hard Green-List Watermark}
+Split the vocabulary into a \textbf{green list} and a \textbf{red list}. Compare ``The Labrador jumped from the car and ran towards the house'', which mixes green and red words, with ``The dog jumped from the van and sprang towards the house'', which uses only green words. The longer a text uses only green words, the more likely it was generated with the watermark. The naive \textbf{hard watermark} samples only from the green list.
+
+It is a bad watermark: quality suffers because some words can never be output and fluency drops; the output no longer mimics the model's distribution; and if the green list becomes public, it is easy to attack.
+
+\section{The Soft Watermark and the $z$-Test}
+Make it soft: increase the probability of green tokens and decrease that of red ones. Tossing a coin to choose between the green list and the full list fails when the green list has no good word. Better is \textbf{logit manipulation}, like a repetition penalty in reverse: with logits $l_k$ at step $t$, add a bias $\delta$ to green tokens and sample from
+\begin{eqbox}
+\begin{equation}
+p_t(k)=\frac{\exp\big(l_k+\delta\,\mathbb 1[k\in G]\big)}{\sum_{j}\exp\big(l_j+\delta\,\mathbb 1[j\in G]\big)} .
+\label{eq:14-soft}
+\end{equation}
+\end{eqbox}
+Detection counts green tokens. Think of coins: 100 tosses of a fair coin give 43 or 57 heads, but 80 heads tell you the coin is not fair. Likewise 80 green tokens out of 100 is suspicious; 47/53 is not. Formally, the null hypothesis is that the text has no watermark; with green and red lists of equal size, each token is green with probability $\gamma=0.5$. In a text of $T$ tokens the expected number of green tokens is $\mu=\gamma T=0.5\,T$ and the standard deviation $\sigma=\sqrt{\gamma(1-\gamma)T}=0.5\sqrt T$. With $g$ green tokens,
+\begin{eqbox}
+\begin{equation}
+z=\frac{g-\gamma T}{\sqrt{\gamma(1-\gamma)\,T}}\;\overset{\gamma=0.5}{=}\;\frac{g-0.5\,T}{0.5\sqrt T},
+\label{eq:14-z}
+\end{equation}
+\end{eqbox}
+and if $z$ exceeds a critical value --- say four standard deviations --- we reject the null and declare the text watermarked. Changing $\gamma$ changes the strength of the test.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.8\linewidth,height=4.6cm,xmin=0,xmax=400,ymin=0,ymax=12,axis lines=left,
+ xlabel={text length $T$ (tokens)},ylabel={$z$},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ legend style={font=\sffamily\scriptsize,draw=none,at={(0.02,0.98)},anchor=north west}]
+\addplot[BFteal,very thick,domain=1:400,samples=80] {(0.8*x-0.5*x)/(0.5*sqrt(x))};
+\addplot[BFamber,very thick,domain=1:400,samples=80] {(0.65*x-0.5*x)/(0.5*sqrt(x))};
+\addplot[BFred,dashed,thick,domain=0:400] {4};
+\legend{80\% green,65\% green,$z=4$}
+\end{axis}
+\end{tikzpicture}
+\caption[Evidence grows with length]{\textbf{Evidence grows with length} (illustrative). For a fixed green fraction $f$, $z=(f-0.5)\sqrt T/0.5$ grows as $\sqrt T$: with 80\% green tokens, $z$ passes 4 by $T\approx45$; with 65\%, by $T\approx178$.}\label{fig:14-z}
+\end{figure}
+
+\begin{casestudy}{The remaining weakness}
+This is a strong watermark, but if the student learns which tokens are green and which are red, they can sprinkle red words to break it. And with a fixed list, perfectly good language becomes unlikely: ``The Labrador leapt out of the car and ran towards the home'' has many red words. The fix --- the subject of the next chapter --- is to change the green and red lists at every generation step.
+\end{casestudy}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why can't an AI detector's output settle an academic-integrity case?}
+It is a probabilistic guess from a classifier with a non-trivial error rate; the student can always claim to be a false positive. A watermark test instead gives a $p$-value that shrinks rapidly with text length.
+\end{qabox}
+\begin{qabox}{Why do base models fool AI detectors?}
+Detectors learned the style of aligned models; base-model text lacks those narrowed, predictable patterns and looks human to them.
+\end{qabox}
+\begin{qabox}{Why are format-based watermarks not enough?}
+They give strong proof when present but are removed by normalising Unicode or replacing ligatures.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item Telling human from AI text matters for courts, news, model provenance, training data, education and science.
+\item Embedded instructions work only once; passive detectors are useful but fooled by base models and humanizers, and give guesses, not proofs.
+\item Watermarking trades off quality, detectability and robustness.
+\item Black-box format watermarks are provable but fragile; lexical ones rely on classifiers.
+\item The green--red watermark biases green logits by $\delta$; a $z$-test on green counts gives proof that strengthens with length.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item A guess is not a proof.
+\item A secret that can be noticed works once.
+\item Format marks are strong evidence and weak armour.
+\item Bias the logits, then count.
+\item Longer text, stronger proof.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item A 200-token text with $\gamma=0.5$ has 130 green tokens. Compute $z$. Is it watermarked at a threshold of 4?
+\item With $\gamma=0.25$, what are $\mu$ and $\sigma$ for $T=100$?
+\item Using UniSpaCh's code, which bits do the gaps ``hair + normal'', ``normal'', ``thin + normal'' encode?
+\item Why does repeating a sentence twice help a causal LM label words?
+\item How many green tokens out of 64 would give $z=4$ with $\gamma=0.5$?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $z=(130-100)/(0.5\sqrt{200})=30/7.07\approx4.24>4$: yes.
+\item $\mu=25$; $\sigma=\sqrt{0.25\times0.75\times100}=\sqrt{18.75}\approx4.33$.
+\item 11, 00, 01.
+\item When labelling the second copy, the model has already seen the whole sentence in the first, so it effectively has right context.
+\item $g=0.5\times64+4\times0.5\times8=32+16=48$.
+\end{enumerate}

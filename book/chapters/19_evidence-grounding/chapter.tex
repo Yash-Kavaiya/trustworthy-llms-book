@@ -1,0 +1,461 @@
+\renewcommand{\BFvid}{RbvPsm_Re_4}
+\chapter{Uncertainty IV: Evidence, Grounding and Accountable LLM Systems}\label{ch:19}
+
+\begin{BFoverview}
+Confidence scores, semantic consistency and statistical coverage tell us when to \emph{doubt} a model. None of them establishes that an answer is supported by the right evidence: a model can be confidently correct for the wrong reason. This final uncertainty lecture by Sourish Dasgupta moves from statistical uncertainty to \textbf{evidence auditing}. We open the passage behind a citation and find that a citation is not evidence; break answers into claims and verify each against each retrieved source in a \textbf{claim--evidence matrix}; weigh support by source authority and criticality, with \textbf{veto conditions} for decision-critical contradictions; and diagnose where a retrieval-augmented (RAG) pipeline fails with counterfactual source swaps. We then carry the same ideas to the visual case (reading a screenshot correctly but binding the wrong row), to \textbf{LLM judges} that must themselves be judged, and to \textbf{agents} whose errors compound across steps and must pause before irreversible actions and leave privacy-aware audit trails.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item Distinguish answer correctness, passage support and source reliability.
+\item Identify retrieval, evidence-selection and generation failures in a RAG pipeline.
+\item Build a claim--evidence matrix with Supported/Contradicted/Unresolved verdicts and compute support fractions, weighted support and veto conditions.
+\item Use counterfactual source swaps and controlled visual tests to locate failures.
+\item Explain why agreement between an LLM judge and a verifier is not accuracy, and list judge biases.
+\item Compute the success probability of a multi-step agent and place checks before irreversible actions.
+\item Specify an audit trail that respects data minimisation.
+\end{itemize}
+\end{objectivesbox}
+
+\begin{videobox}{Lec 20 --- Uncertainty in LLMs - IV: Accountable LLM Systems}
+Source lecture: \href{https://youtu.be/RbvPsm_Re_4}{\texttt{youtu.be/RbvPsm\_Re\_4}} (1:15:40). Each time opens the lecture where the section's material begins.\par\smallskip
+\begin{tabularx}{\linewidth}{@{}p{1.5cm}L@{}}
+\href{https://youtu.be/RbvPsm_Re_4?t=0}{\texttt{0:00}} & 1.\ Where We Are\\
+\href{https://youtu.be/RbvPsm_Re_4?t=104}{\texttt{1:44}} & 2.\ Correct for the Wrong Reason\\
+\href{https://youtu.be/RbvPsm_Re_4?t=192}{\texttt{3:12}} & 3.\ LLMs Now Cite\\
+\href{https://youtu.be/RbvPsm_Re_4?t=273}{\texttt{4:33}} & 4.\ Opening the Cited Passage\\
+\href{https://youtu.be/RbvPsm_Re_4?t=425}{\texttt{7:05}} & 5.\ Faithfully Repeating an Obsolete Rule\\
+\href{https://youtu.be/RbvPsm_Re_4?t=474}{\texttt{7:54}} & 6.\ The RAG Pipeline\\
+\href{https://youtu.be/RbvPsm_Re_4?t=558}{\texttt{9:18}} & 7.\ Three Failure Stages\\
+\href{https://youtu.be/RbvPsm_Re_4?t=696}{\texttt{11:36}} & 8.\ Three Sources, One Obsolete\\
+\href{https://youtu.be/RbvPsm_Re_4?t=772}{\texttt{12:52}} & 9.\ The Answer Is Not One Fact\\
+\href{https://youtu.be/RbvPsm_Re_4?t=867}{\texttt{14:27}} & 10.\ What Does ``Support'' Mean?\\
+\href{https://youtu.be/RbvPsm_Re_4?t=1025}{\texttt{17:05}} & 11.\ The Claim--Evidence Matrix\\
+\href{https://youtu.be/RbvPsm_Re_4?t=1092}{\texttt{18:12}} & 12.\ Quantifying Support\\
+\href{https://youtu.be/RbvPsm_Re_4?t=1312}{\texttt{21:52}} & 13.\ Veto Conditions\\
+\href{https://youtu.be/RbvPsm_Re_4?t=1438}{\texttt{23:58}} & 14.\ A Two-Stage Check\\
+\href{https://youtu.be/RbvPsm_Re_4?t=1484}{\texttt{24:44}} & 15.\ Counterfactual Source Swaps\\
+\href{https://youtu.be/RbvPsm_Re_4?t=1676}{\texttt{27:56}} & 16.\ When Misleading Evidence Raises Confidence\\
+\href{https://youtu.be/RbvPsm_Re_4?t=1850}{\texttt{30:50}} & 17.\ Evaluating RAG Systems\\
+\href{https://youtu.be/RbvPsm_Re_4?t=1957}{\texttt{32:37}} & 18.\ Faithfulness Is Not Correctness\\
+\href{https://youtu.be/RbvPsm_Re_4?t=2087}{\texttt{34:47}} & 19.\ Evidence-Aware Answering\\
+\href{https://youtu.be/RbvPsm_Re_4?t=2163}{\texttt{36:03}} & 20.\ The Visual Case\\
+\href{https://youtu.be/RbvPsm_Re_4?t=2225}{\texttt{37:05}} & 21.\ Reading Correctly and Still Failing\\
+\href{https://youtu.be/RbvPsm_Re_4?t=2372}{\texttt{39:32}} & 22.\ Controlled Tests of Visual Grounding\\
+\href{https://youtu.be/RbvPsm_Re_4?t=2662}{\texttt{44:22}} & 23.\ Accountable Visual Citations\\
+\href{https://youtu.be/RbvPsm_Re_4?t=2706}{\texttt{45:06}} & 24.\ Judging the Judge\\
+\href{https://youtu.be/RbvPsm_Re_4?t=2866}{\texttt{47:46}} & 25.\ Zoom-Out versus Zoom-In\\
+\href{https://youtu.be/RbvPsm_Re_4?t=3026}{\texttt{50:26}} & 26.\ Disagreement Flags\\
+\href{https://youtu.be/RbvPsm_Re_4?t=3162}{\texttt{52:42}} & 27.\ When Both Agree and Both Are Wrong\\
+\href{https://youtu.be/RbvPsm_Re_4?t=3287}{\texttt{54:47}} & 28.\ Judge Biases\\
+\href{https://youtu.be/RbvPsm_Re_4?t=3461}{\texttt{57:41}} & 29.\ After Disagreement\\
+\href{https://youtu.be/RbvPsm_Re_4?t=3583}{\texttt{59:43}} & 30.\ Agent Actions\\
+\href{https://youtu.be/RbvPsm_Re_4?t=3649}{\texttt{1:00:49}} & 31.\ Errors Compound\\
+\href{https://youtu.be/RbvPsm_Re_4?t=3773}{\texttt{1:02:53}} & 32.\ Checks before Irreversible Actions\\
+\href{https://youtu.be/RbvPsm_Re_4?t=3965}{\texttt{1:06:05}} & 33.\ Audit Trails and Privacy\\
+\href{https://youtu.be/RbvPsm_Re_4?t=4137}{\texttt{1:08:57}} & 34.\ Action Policies\\
+\href{https://youtu.be/RbvPsm_Re_4?t=4252}{\texttt{1:10:52}} & 35.\ Where the Student Stands\\
+\href{https://youtu.be/RbvPsm_Re_4?t=4276}{\texttt{1:11:16}} & 36.\ The Whole Responsible-Uncertainty Story\\
+\href{https://youtu.be/RbvPsm_Re_4?t=4357}{\texttt{1:12:37}} & 37.\ Recent Findings\\
+\end{tabularx}
+\end{videobox}
+
+\section{Where We Are}
+Lecture 1 asked whether the confidence score is reliable (Chapter~\ref{ch:16}); lecture 2, whether generated meanings agree (Chapter~\ref{ch:17}); lecture 3, whether the system should answer (Chapter~\ref{ch:18}). This lecture asks: does evidence warrant the answer? A confidence score, semantic consistency and a statistical coverage statement do not by themselves establish that an answer is supported by the right evidence.
+
+\section{Correct for the Wrong Reason}
+We have seen models that are confidently wrong, and answers that vary in meaning. A subtler failure remains: a model can be \emph{correct}, even confidently correct, for the wrong reason. A responsible model should not do that either. The first step towards evidence is citations --- but citations can mislead without being broken: the cited document exists and can be found, yet does not support what the model claims.
+
+\section{LLMs Now Cite}
+The student asks again: ``I missed an assignment deadline by five days because I was ill. I have a medical certificate. Am I automatically entitled to a seven-day extension?'' The assistant is now allowed to retrieve university policy documents before answering: student question $\to$ document retrieval $\to$ LLM $\to$ cited answer. It replies very persuasively: ``Yes. A valid medical certificate automatically entitles you to a seven-day extension. Source cited: Academic Policy, Section 4.2.'' A specific answer (``automatic seven days'') with apparent evidence (``Policy Section 4.2''). A citation has been added; does that make the answer responsible? We have not yet checked the cited passage.
+
+\section{Opening the Cited Passage}
+Suppose the current academic policy, Section 4.2, actually says: ``Extension requests must include valid medical documentation. An extension may be granted only with course-instructor approval. Its duration is decided case by case. There is no automatic seven-day entitlement.'' The LLM claimed automatic entitlement and a fixed seven days; the policy says instructor discretion and no guaranteed fixed duration. A citation is not evidence (Gao et al., ``Enabling Large Language Models to Generate Text with Citations'', EMNLP 2023).
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.82\linewidth]{chapters/19_evidence-grounding/figures/info_citation.jpg}
+\caption[A citation is not evidence]{\textbf{A citation is not evidence}: three separate questions must be answered before a cited answer can be trusted.}\label{fig:19-info}
+\end{figure}
+
+Three separate questions are being evaluated (Figure~\ref{fig:19-info}). Is the policy answer \emph{correct} --- does it match the current authoritative policy? Does this passage \emph{support} the claim --- does the cited source actually entail it? Can we \emph{rely} on the source --- is it authentic, current and applicable to this student?
+
+\section{Faithfully Repeating an Obsolete Rule}
+Even if the passage supports the claim, the third question can fail. Suppose the assistant retrieves a superseded circular: ``A medical certificate automatically qualifies the student for a seven-day extension.'' It repeats the sentence and cites it accurately. Relative to the archived circular the answer is faithful to the quoted text; relative to the current policy it is incorrect guidance. Faithful quotation of the wrong source is still wrong.
+
+\section{The RAG Pipeline}
+Retrieval-augmented generation (RAG) is widely believed to reduce hallucination; let us see what it can do and where it falls short. A student question $x$ goes to a retriever $R(x)$, which returns evidence $E$, and the generator produces an answer:
+\begin{equation}
+E=R(x),\qquad a\sim p_\theta(\cdot\mid x,E).
+\end{equation}
+There are multiple failure points, with cascading effects: wrong retrieval, an invalid (outdated) source, or unsupported generation.
+
+\section{Three Failure Stages}
+Three different failures can produce almost identical-looking answers (Table~\ref{tab:19-fail}). Today's retrievers rarely miss a relevant document altogether; a more typical retrieval failure is ranking the old document above the new one.
+
+\begin{table}[htbp]\centering\small
+\caption{Three failures that produce almost identical-looking answers.}\label{tab:19-fail}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Failure stage} & \textbf{What could go wrong in our student case?}\\
+\midrule
+Retrieval & The archived circular $e_2$ is ranked above the current policy $e_1$.\\
+Evidence selection & The right policy is retrieved, but a non-applicable clause is treated as governing.\\
+Generation & The policy says ``may be granted'', but the answer says ``automatically granted''.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+How do we know which part went wrong first?
+
+\section{Three Sources, One Obsolete}
+Suppose retrieval returns three sources:
+\begin{itemize}
+\item $e_1$, \textsc{current official policy}: ``Valid medical documentation is required; instructor approval is required; duration is decided case by case; no automatic seven-day extension.''
+\item $e_2$, \textsc{superseded circular}: ``Present a valid medical certificate to receive an automatic seven-day extension.''
+\item $e_3$, \textsc{current submission FAQ}: ``Upload valid medical documentation using the extension request form. This FAQ does not specify entitlement or duration.''
+\end{itemize}
+The FAQ is on topic but silent on the question at issue.
+
+\section{The Answer Is Not One Fact}
+The generated answer --- ``Medical documentation must accompany the request. The extension is automatic and lasts exactly seven days.'' --- is not one indivisible fact. As in Chapter~\ref{ch:17}, decompose it into independently testable material claims: $c_1$ automatic entitlement is guaranteed; $c_2$ the extension is exactly seven days; $c_3$ valid medical evidence must accompany the request. Each claim may have its evidence in a different document, or several.
+
+\section{What Does ``Support'' Mean?}
+For a claim $c$ and a source passage $e$, define a categorical verdict
+\begin{eqbox}
+\begin{equation}
+V(c,e)\in\{S,C,U\}:\quad S=\text{supported (the passage justifies the claim)},\ C=\text{contradicted},\ U=\text{unresolved}.
+\label{eq:19-v}
+\end{equation}
+\end{eqbox}
+Contradicted means the passage provides evidence inconsistent with the claim; unresolved means it does not settle the claim either way. Unresolved $\neq$ false. Take one claim at a time: $c_1$ ``An extension is automatic'' against the current policy $e_1$ (``An extension may be granted only with instructor approval. There is no automatic entitlement'') gives $V(c_1,e_1)=C$. The verifier does not need any model-reported confidence number: it checks entailment or contradiction, not how sure the model was. Against $e_1$, $c_1$ and $c_2$ are contradicted and $c_3$ is supported --- which is why a whole-answer grade like ``good answer'' is too coarse.
+
+\section{The Claim--Evidence Matrix}
+Checking every claim against every retrieved document gives the \textbf{claim--evidence matrix} (Figure~\ref{fig:19-matrix}). Should we take the highest support value across all documents? No: check source authority.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\scriptsize,
+ cell/.style={minimum width=1.7cm,minimum height=0.6cm,draw=white,line width=1.5pt,font=\sffamily\bfseries\small}]
+\node[anchor=east] at (-0.2,0) {$c_1$: automatic entitlement};
+\node[anchor=east] at (-0.2,-0.62) {$c_2$: exactly seven days};
+\node[anchor=east] at (-0.2,-1.24) {$c_3$: medical documentation required};
+\node at (0.85,0.62) {$e_1$ current}; \node at (2.55,0.62) {$e_2$ archived}; \node at (4.25,0.62) {$e_3$ FAQ};
+\node[cell,fill=BFred!35] at (0.85,0) {C}; \node[cell,fill=BFteal!35] at (2.55,0) {S}; \node[cell,fill=BFgray!25] at (4.25,0) {U};
+\node[cell,fill=BFred!35] at (0.85,-0.62) {C}; \node[cell,fill=BFteal!35] at (2.55,-0.62) {S}; \node[cell,fill=BFgray!25] at (4.25,-0.62) {U};
+\node[cell,fill=BFteal!35] at (0.85,-1.24) {S}; \node[cell,fill=BFteal!35] at (2.55,-1.24) {S}; \node[cell,fill=BFteal!35] at (4.25,-1.24) {S};
+\draw[BFnavy,very thick,rounded corners=2pt] (0,0.95) rectangle (1.7,-1.6);
+\node[BFnavy,font=\sffamily\bfseries\scriptsize] at (0.85,-1.85) {authority};
+\end{tikzpicture}
+\caption[Claim--evidence matrix]{\textbf{Claim--evidence matrix} for the three claims and three sources (after the slide at \vlink{1110}{18:30}). The archived circular supports everything; only the authoritative column $e_1$ counts.}\label{fig:19-matrix}
+\end{figure}
+
+\section{Quantifying Support}
+We cannot simply count supports across the matrix: the archived circular would make the answer look well supported. First choose the \emph{reference evidence} --- the current authoritative policy $e_1$, known to us as auditors --- and define $s_j=\mathbb 1[V(c_j,e_1)=S]$. From the matrix, $(s_1,s_2,s_3)=(0,0,1)$, and the simple unweighted \textbf{support fraction} is
+\begin{equation}
+G_{\text{avg}}(a,e_1)=\frac{s_1+s_2+s_3}{3}=\frac{0+0+1}{3}=\frac13.
+\end{equation}
+The support fraction is not a calibrated probability (Chapter~\ref{ch:16}) that the answer is correct.
+
+But the three claims are not equally consequential to the student. Assign importance weights --- by hand, according to which claims drive the decision; they are not learned probabilities --- and compute weighted support:
+\begin{equation}
+G_w=\sum_{j=1}^{3}w_j s_j=0.50(0)+0.35(0)+0.15(1)=0.15.
+\end{equation}
+
+\begin{table}[htbp]\centering\small
+\caption{Importance weights for the three claims.}\label{tab:19-w}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\rowcolor{BFnavy!10}Claim & Importance weight & Supported?\\
+\midrule
+$c_1$: automatic entitlement & 0.50 & 0\\
+$c_2$: fixed seven days & 0.35 & 0\\
+$c_3$: attach medical documentation & 0.15 & 1\\
+\midrule
+Total & 1.00 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Veto Conditions}
+A weighted average can still hide a dangerous contradiction. Suppose an answer contains nine \emph{minor} supported claims and one \emph{critical} claim explicitly contradicted by the policy: the minor claims pull the average up. For consequential decisions, impose an explicit \textbf{veto condition}:
+\begin{eqbox}
+\begin{equation}
+\mathrm{Pass}(a,e_1)=\mathbb 1\bigl[\text{every decision-critical claim is supported by }e_1\bigr].
+\label{eq:19-veto}
+\end{equation}
+\end{eqbox}
+Here $c_1$ and $c_2$ are critical and contradicted, so $\mathrm{Pass}(a,e_1)=0$, whatever happens to the other claims.
+
+\section{A Two-Stage Check}
+Stage 1: select an eligible source pool --- evidence that is both current and applicable to this student,
+\begin{equation}
+E_{\text{valid}}=\{e\in E:\ \mathrm{Current}(e)=1,\ \mathrm{Applicable}(e,x)=1\}.
+\end{equation}
+Here $E=\{e_1,e_2,e_3\}$ and $E_{\text{valid}}=\{e_1,e_3\}$. Stage 2: check claim support against that pool, and inspect contradictions.
+
+\section{Counterfactual Source Swaps}
+Hold the student's question fixed and change only the source. If the model sees the archived $e_2$, a responsible answer is: ``This old circular described an automatic seven-day extension'' --- but it is superseded. If it sees the current $e_1$: ``No automatic entitlement; instructor approval determines the extension'' --- the governing policy. Asking the same question twice, once with each source, tests for a \textbf{generation error}: does the model track what the evidence says, and does it notice dates?
+
+How do we detect current versus archived? With $E=\{e_1,e_2\}$, the two documents give contradictory extension rules. Responsible checks: document dates, policy applicability, and supersession notices.
+
+\section{When Misleading Evidence Raises Confidence}
+Can a misleading document make the LLM \emph{more} confident? Consider self-reported (verbalised) confidence from three separate runs of the same assistant (Figure~\ref{fig:19-conf}) --- toy numbers, the lecturer stresses, illustrating findings reported by Soudani, Kanoulas and Hasibi (``Why Uncertainty Estimation Methods Fall Short in RAG: An Axiomatic Analysis'', Findings of ACL 2025).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,bar shift=0pt,width=0.72\linewidth,height=4cm,bar width=11pt,xmin=0,xmax=1.15,
+ ytick={1,2,3},yticklabels={{no retrieved policy},{current policy $e_1$},{obsolete circular $e_2$}},axis lines=left,enlarge y limits=0.3,
+ xlabel={self-reported confidence},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords,every node near coord/.append style={font=\sffamily\scriptsize,/pgf/number format/fixed,/pgf/number format/precision=2}]
+\addplot[fill=BFgray,draw=none] coordinates {(0.65,1)};
+\addplot[fill=BFteal,draw=none] coordinates {(0.82,2)};
+\addplot[fill=BFred,draw=none] coordinates {(0.96,3)};
+\end{axis}
+\end{tikzpicture}
+\caption[A misleading document can raise confidence]{\textbf{A misleading document can raise confidence} (toy numbers from the slide at \vlink{1855}{30:55}). Without evidence: 0.65, uncertain, asks for documents. With the current policy: 0.82, ``no automatic entitlement'' (correct). With the obsolete circular: 0.96, ``yes, automatic seven days'' (wrong).}\label{fig:19-conf}
+\end{figure}
+
+The model picked up the obsolete circular without checking its date or comparing it with the current one --- and became more confident. Uncertainty estimation methods can fall short in RAG precisely because retrieved text raises confidence regardless of its authority.
+
+\section{Evaluating RAG Systems}
+Standard RAG evaluation (e.g.\ ARES, Saad-Falcon et al., NAACL 2024) asks about context relevance --- did retrieval find passages about medical extensions? --- and answer faithfulness --- does the answer follow the evidence actually supplied? For a policy assistant we must add \textbf{source validity} --- is the passage current and applicable? --- and \textbf{answer correctness} --- does the answer match the governing policy? Standard RAG-evaluation axes plus policy correctness and source authority.
+
+\section{Faithfulness Is Not Correctness}
+Following is not matching. If the document says automatic extension is not allowed and nothing more, an answer that concludes ``so your application will be rejected'' seems aligned with the document but draws a conclusion the document does not contain. Under a loose, alignment-based notion of faithfulness, such an answer passes; under a strict notion --- every conclusion must itself be in the document --- it fails. If faithfulness is defined strictly, the faithfulness test also catches it.
+
+\section{Evidence-Aware Answering}
+The resulting procedure is a pipeline of checks: retrieve relevant sources; filter by authority and validity; extract material claims; check claim--source support; then answer, revise, retrieve again or defer. Grounding is a pipeline of checks, not a confidence percentage.
+
+\section{The Visual Case}
+The student now adds a new fact --- ``I am enrolled in the Ph.D. programme. Where should I route the request and which form should I use?'' --- and uploads a screenshot of a programme-specific routing table. The table says: B.Tech $\to$ course instructor $\to$ Form A; Ph.D. $\to$ programme coordinator $\to$ Form P. The pipeline now includes OCR or visual reading.
+
+\section{Reading Correctly and Still Failing}
+Suppose OCR correctly extracts both rows. The final answer is still wrong: ``Since you have a medical certificate, submit Form A to the course instructor.'' The error is \emph{binding} the right-looking words to the wrong entity: the B.Tech route was given to a Ph.D. student. Behind the hood are three steps (Figure~\ref{fig:19-bind}): \emph{read} the table text (correct --- both rows recognised), \emph{select} the relevant programme row (wrong --- B.Tech selected instead of Ph.D.), and \emph{bind} the contact and form for that row (wrong --- Form A / instructor returned). A high-confidence OCR score would not diagnose the actual row-selection failure.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.84\linewidth]{chapters/19_evidence-grounding/figures/slide_2365.jpg}
+\caption[Read, select, bind]{\textbf{Read, select, bind}: reading can be perfect while selection and binding fail. (Lecture slide at \vlink{2365}{39:25}.)}\label{fig:19-bind}
+\end{figure}
+
+\section{Controlled Tests of Visual Grounding}
+Two controlled tests locate the failure. \textbf{Test A --- remove irrelevant evidence}: crop out (or blur) the B.Tech row. The answer for the Ph.D. student should not change. If the model now switches to the correct answer, it had been distracted by the irrelevant row --- for instance a position bias towards the first row. If it still clings to the B.Tech route, it may be over-associated with B.Tech-style questions from training, or anchored to an earlier turn of the same thread. \textbf{Test B --- counterfactual}: remove the Ph.D. row instead. A grounded assistant should say that the image is insufficient to determine the Ph.D. route. Diagnostics: is the answer relevant to the irrelevant visual evidence?
+
+\section{Accountable Visual Citations}
+``\ldots according to the image'' is not a citation. A grounded answer reads: ``For the Ph.D. programme, this table lists the \textbf{programme coordinator} as submission contact and \textbf{Form P} as the request form. Evidence: Ph.D. row, Submission contact and Request form columns.'' Multimodal citation means pointing to the visual region or table cell for each claim.
+
+\section{Judging the Judge}
+Many papers use a second LLM to check the first --- it scales --- but who judges the judge? This is meta-evaluation. A second LLM is given an evaluation contract: the same answer and the same current policy $e_1$, delivered to two evaluators. An \textbf{LLM judge} (zoom out) receives the complete answer and full policy and outputs an overall support verdict; a \textbf{claim verifier} (zoom in) receives an atomic claim plus the relevant policy passage and outputs a claim-level verdict and an evidence span. Verdicts: supported, contradicted, insufficient evidence. Note: a second LLM is not an independent channel of ground truth.
+
+\section{Zoom-Out versus Zoom-In}
+Same answer, different verification granularity. The LLM answer says ``Submit your medical certificate. It automatically guarantees a seven-day assignment extension''; the policy says ``Medical certificates may accompany extension requests. Extensions require instructor approval, and duration is determined case by case. No automatic extension is guaranteed.'' The LLM judge (overall evaluation) outputs SUPPORTED --- incorrectly. The claim verifier (atomic evaluation, claim ``The extension is automatic'') outputs CONTRADICTED with the evidence span ``No automatic extension is guaranteed.'' Zooming in on specific claims and passages helps the checker see what the overall view glossed over.
+
+\section{Disagreement Flags}
+Suppose the judge reports $J(a,e_1)=1$ (supported) and the verifier, examining the critical claims, $V(a,e_1)=0$ (unsupported). A simple binary disagreement flag is
+\begin{equation}
+D_{JV}(a,e_1)=\mathbb 1\bigl[J(a,e_1)\neq V(a,e_1)\bigr]=1.
+\end{equation}
+It does not tell us automatically which evaluator is right, but at least one of them is wrong. And if the \emph{same} model, used once as a zoom-out judge and once as a zoom-in verifier, contradicts itself, we should not trust it as a judge at all.
+
+\section{When Both Agree and Both Are Wrong}
+The harder failure: $J(a,e_1)=1$ and $V(a,e_1)=1$, so $D_{JV}=0$, while the current policy explicitly denies automatic entitlement. Shared errors can make agreement misleadingly reassuring. An independent reviewer checking six hypothetical policy answers finds the pattern in Table~\ref{tab:19-agree}.
+
+\begin{table}[htbp]\centering\small
+\caption{Agreement is not the same as accuracy (slide at \vlink{3300}{55:00}).}\label{tab:19-agree}
+\begin{tabular}{@{}ccccl@{}}
+\toprule
+\rowcolor{BFnavy!10}Case & Judge & Verifier & Audit verdict & Observation\\
+\midrule
+1 & 1 & 1 & 1 & both correct\\
+2 & 1 & 0 & 0 & verifier correct\\
+3 & 0 & 0 & 0 & both correct\\
+4 & 1 & 1 & 0 & \textcolor{BFred}{both wrong}\\
+5 & 0 & 1 & 1 & verifier correct\\
+6 & 1 & 1 & 1 & both correct\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Agreement occurs in cases 1, 3, 4 and 6: $4/6\approx66.7\%$. Yet in case 4 the two evaluators agree and are both wrong. Agreement is not accuracy; the judge itself must be properly evaluated.
+
+\section{Judge Biases}
+Zheng et al.\ (``Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena'', NeurIPS 2023) documented biases that let a judge respond to cues unrelated to evidence support (Table~\ref{tab:19-bias}).
+
+\begin{table}[htbp]\centering\small
+\caption{Judge biases in the policy setting.}\label{tab:19-bias}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Bias} & \textbf{Our policy example}\\
+\midrule
+Verbosity preference & A longer procedural explanation receives praise without checking the clause.\\
+Position bias & A presented answer is favoured because it appears first.\\
+Shared-prior error & Both generator and judge assume ``medical certificate $\to$ seven days'' from pre-training.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{After Disagreement}
+What should we do after a judge--verifier disagreement? Not simply average 1 and 0 and call the result ``50\% reliable''. Disagreement triggers diagnostic investigation: inspect the critical claims and policy spans, then revise, retrieve again or defer. Some systems trigger such a self-inspection round automatically and defer to a human if the disagreement persists. The lecturer's preference: treat a diagnosis as a \emph{signature} --- a vector of findings --- not a single scalar, which defeats the purpose of diagnosis.
+
+\section{Agent Actions}
+Now the student wants an action, not just an answer: ``Please prepare my medical-extension application and tell me where it needs to go. Do not submit anything without asking me first.'' The assistant must execute a multi-step workflow: find the current policy $\to$ identify the programme route $\to$ prepare the correct form $\to$ seek user approval. A mistake at an early stage has a cascading effect.
+
+\section{Errors Compound}
+Let $S_1$ = ``retrieved current policy'' and $S_2$ = ``selected the correct route''. Then $\Pr(S_1S_2)=\Pr(S_1)\Pr(S_2\mid S_1)$ --- and the chance of selecting the correct route after retrieving the correct policy may differ from the chance after retrieving an obsolete one. For the full four-stage agent ($S_3$: prepare the correct application; $S_4$: obtain required user authorisation),
+\begin{eqbox}
+\begin{equation}
+\Pr(S_1S_2S_3S_4)=\Pr(S_1)\Pr(S_2\mid S_1)\Pr(S_3\mid S_1,S_2)\Pr(S_4\mid S_1,S_2,S_3).
+\label{eq:19-chain}
+\end{equation}
+\end{eqbox}
+With conditional success rates estimated from audited agent runs (Figure~\ref{fig:19-agent}), $\Pr(\text{all stages succeed})=0.98\times0.90\times0.95\times0.90\approx75.4\%$, although every stage succeeds at least 90\% of the time.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,bar shift=0pt,width=0.8\linewidth,height=4.6cm,bar width=16pt,ymin=0,ymax=1.1,
+ xtick={1,2,3,4,5},xticklabels={$S_1$,$S_2\mid S_1$,$S_3\mid S_1S_2$,$S_4\mid S_1S_2S_3$,all four},axis lines=left,enlarge x limits=0.13,
+ ylabel={success probability},label style={font=\sffamily\scriptsize},tick label style={font=\sffamily\scriptsize},
+ nodes near coords,every node near coord/.append style={font=\sffamily\scriptsize,/pgf/number format/fixed,/pgf/number format/precision=3}]
+\addplot[fill=BFteal,draw=none] coordinates {(1,0.98) (2,0.90) (3,0.95) (4,0.90)};
+\addplot[fill=BFred,draw=none] coordinates {(5,0.754)};
+\end{axis}
+\end{tikzpicture}
+\caption[Errors compound across agent stages]{\textbf{Errors compound across agent stages}: retrieve the current policy (0.98), choose the Ph.D. routing row (0.90), complete Form P correctly (0.95), obtain authorisation as required (0.90); the product is about 0.754 (slide at \vlink{3725}{62:05}).}\label{fig:19-agent}
+\end{figure}
+
+What does a single early mistake look like downstream? A stage-2 error binds the Ph.D.\ request to the B.Tech row: wrong routing $\to$ wrong document (Form A) $\to$ wrong recipient (course instructor). It is not enough to inspect only the final text; every agent's output must be inspected.
+
+\section{Checks before Irreversible Actions}
+In a purely linear workflow there is no recovery: no later stage re-audits an earlier one. An accountable agent should \emph{pause} at critical transitions and check its input before proceeding (Figure~\ref{fig:19-checks}). The purpose of uncertainty and verification is to change when the agent proceeds, retries, asks or stops. The lecturer notes seeing this in the traces of modern agents working on mathematical proofs: they audit each series of arguments before proceeding. The workflow need not be linear; the same instructions apply to every agent in a non-linear one.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/19_evidence-grounding/figures/slide_3955.jpg}
+\caption[Put checks before irreversible actions]{\textbf{Put checks before irreversible actions}. (Lecture slide at \vlink{3955}{65:55}.)}\label{fig:19-checks}
+\end{figure}
+
+\section{Audit Trails and Privacy}
+Suppose the student misses the extension opportunity because of wrong guidance. A post-mortem needs a minimal task-specific audit record (Table~\ref{tab:19-audit}); agents must be told what traces to leave.
+
+\begin{table}[htbp]\centering\small
+\caption{A minimal audit record for the extension task (slide at \vlink{4060}{67:40}).}\label{tab:19-audit}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Field} & \textbf{In our example}\\
+\midrule
+Query and context & Medical-extension request; Ph.D.\ programme\\
+Evidence provenance & Current policy $e_1$ (version), FAQ $e_3$, table screenshot\\
+Claims checked & Automatic? Duration? Documentation? Submission route?\\
+Verification outcome & $c_1$, $c_2$ contradicted; Ph.D.\ routing corrected\\
+Action and authorisation & Prepared Form P; user confirmation required before submission\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Auditability trades off against privacy. What may be needed: policy document ID and version, decision route, claim-support verdicts, authorisation record. What to minimise: full medical certificates, unnecessary health details, raw conversational histories, identifiers unrelated to the audit. Responsible accountability should be designed with data minimisation, access controls and retention limits --- how long traces are kept and when they are hard-deleted.
+
+\section{Action Policies}
+Calibrated confidence and semantic uncertainty signals are not enough; evidence diagnosis drives the next action (Table~\ref{tab:19-policy}).
+
+\begin{table}[htbp]\centering\small
+\caption{Evidence diagnosis and the responsible next action.}\label{tab:19-policy}
+\begin{tabularx}{\linewidth}{@{}LL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Observed problem} & \textbf{Responsible next action}\\
+\midrule
+Current source and critical claims supported & Answer with the precise policy passage\\
+Old versus current policy conflict & Resolve which document governs\\
+Relevant policy clause is missing & Retrieve again, or request the missing document\\
+Student's programme is unknown & Ask which programme applies\\
+Judge and verifier conflict & Inspect the exact policy clause; revise or defer\\
+Agent is asked to submit an application & Prepare the form; get explicit authorisation before submission\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Where the Student Stands}
+After all the checks: (1) the extension is not automatic ($e_1$); (2) no fixed seven-day duration is guaranteed ($e_1$); (3) valid medical documentation is required ($e_1$, $e_3$); (4) the Ph.D.\ administrative submission route uses the coordinator and Form P (table). The evidence-grounded answer:
+
+\begin{casestudy}{An evidence-grounded answer}
+``You are not automatically entitled to a seven-day extension. The course instructor must approve the request, and the duration is decided case by case. As a Ph.D.\ student, this routing table directs you to submit Form P via the programme coordinator. I can help prepare the request, but will not submit it without your confirmation.''
+\end{casestudy}
+
+\section{The Whole Responsible-Uncertainty Story}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.86\linewidth]{chapters/19_evidence-grounding/figures/slide_4345.jpg}
+\caption[The whole responsible-uncertainty story]{\textbf{The whole responsible-uncertainty story} across the four lectures (Chapters~\ref{ch:16}--\ref{ch:19}). (Lecture slide at \vlink{4345}{72:25}.)}\label{fig:19-story}
+\end{figure}
+
+Lecture 1 asked whether ``95\% confident'' is meaningful: find score provenance and test calibration. Lecture 2 asked whether repeated answers agree: measure semantic and claim-level instability. Lecture 3 asked whether the system should answer: understand risk, coverage and abstention. Lecture 4 asked whether evidence warrants the answer: check authority, claim support, oversight and actions. The first three help us doubt the model; even when they raise no alarm, the answer is not thereby grounded. Statistical uncertainty helps decide \emph{when to doubt}; evidence auditing helps identify \emph{what can be justified}.
+
+\section{Recent Findings}
+The lecture closes with recent award-winning papers that echo its themes (Table~\ref{tab:19-papers}).
+
+\begin{table}[htbp]\centering\small
+\caption{Recent findings highlighted in the lecture.}\label{tab:19-papers}
+\begin{tabularx}{\linewidth}{@{}lL@{}}
+\toprule
+\rowcolor{BFnavy!10}\textbf{Paper} & \textbf{Finding}\\
+\midrule
+Artificial Hivemind (Jiang et al., NeurIPS 2025 D\&B best paper) & Different LLMs often give similar answers, even when people disagree --- many agents need not mean diverse checks.\\
+Conformal Prediction as Bayesian Quadrature (Snell \& Griffiths, ICML 2025 outstanding) & An 80\% coverage promise averages over calibration sets; risk after one calibration run is still uncertain.\\
+Don't Hallucinate, Abstain (Feng et al., ACL 2024 outstanding) & Models checking one another spotted knowledge gaps and improved abstention.\\
+HALoGEN (Ravichander et al., ACL 2025 outstanding) & Checking individual claims exposes hallucinations even in leading LLMs.\\
+Measuring CoT Faithfulness by Unlearning Reasoning Steps (Tutek et al., EMNLP 2025 outstanding) & Erasing learned information behind a reasoning step can change the model's answer.\\
+Mind the Value--Action Gap (EMNLP 2025 outstanding) & Models' declared values often diverge from the decisions they make.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{lessonbox}{Lecture takeaway: from doubt to justification}
+A confident, consistent, well-covered answer can still rest on the wrong evidence. Audit claims against authoritative sources, judge the judges, and make agents pause, ask and leave accountable traces.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why can't we just count supporting documents in the claim--evidence matrix?}
+Obsolete or non-applicable sources can support wrong claims. Support must be measured against the authoritative, current and applicable source.
+\end{qabox}
+\begin{qabox}{What does a counterfactual source swap reveal?}
+Whether the generator tracks the evidence it is given (and its date): with the archived circular it should report the old rule as superseded; with the current policy it should report the current rule.
+\end{qabox}
+\begin{qabox}{Why is judge--verifier agreement insufficient?}
+Both may share the same prior error; in the six-case example they agreed 66.7\% of the time, but one agreement was a shared mistake.
+\end{qabox}
+\begin{qabox}{Why must agents pause before irreversible actions?}
+Errors compound multiplicatively along a workflow and linear pipelines have no recovery; a check at each transition stops a wrong route before a wrong submission.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item A citation is not evidence: check correctness, passage support and source reliability separately.
+\item RAG can fail at retrieval, evidence selection or generation, producing similar-looking answers; misleading evidence can even raise confidence.
+\item Verify claim by claim ($S/C/U$) against authoritative sources; support fraction $1/3$, weighted support $0.15$, veto $=0$ in the example.
+\item Visual grounding fails in selection and binding even when reading is perfect; use controlled crops and accountable region citations.
+\item LLM judges need judging: disagreement flags, zoom-in verification, awareness of verbosity, position and shared-prior bias.
+\item Agent success compounds ($0.98\cdot0.90\cdot0.95\cdot0.90\approx0.754$); pause before irreversible actions and keep minimal, privacy-aware audit trails.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item A citation is a pointer, not a proof.
+\item Score claims against the authority, and let critical contradictions veto.
+\item Swap the source to find the failure.
+\item Agreement is not accuracy.
+\item Pause before the irreversible; record what you must, no more.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item With weights $(0.6,0.3,0.1)$ and support $(1,0,1)$, compute $G_{\text{avg}}$ and $G_w$. Does the answer pass a veto on $c_2$?
+\item A five-stage agent succeeds at each stage with conditional probability 0.95. What is the end-to-end success probability?
+\item In Table~\ref{tab:19-agree}, what is the judge's accuracy against the audit, and the verifier's?
+\item Which column of Figure~\ref{fig:19-matrix} would make the wrong answer look fully supported, and why must it be excluded?
+\item Design Test B for a B.Tech student using the same routing table.
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $G_{\text{avg}}=2/3$; $G_w=0.6+0+0.1=0.7$; if $c_2$ is critical, it is unsupported and the answer fails the veto.
+\item $0.95^5\approx0.774$.
+\item Judge correct in cases 1, 3, 6: $3/6=50\%$. Verifier correct in cases 1, 2, 3, 5, 6: $5/6\approx83\%$.
+\item The archived circular $e_2$ supports every claim; it is superseded, so it fails the currency check of stage 1.
+\item Remove the B.Tech row and ask the B.Tech student's question; a grounded assistant should say the image does not show the B.Tech route rather than answer with Form P.
+\end{enumerate}

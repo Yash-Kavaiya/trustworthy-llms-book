@@ -1,0 +1,483 @@
+\chapter{Interpretability I: Objectives and Motivations}\label{ch:23}
+
+\begin{BFoverview}
+This lecture by Tanmoy Chakraborty opens the course's last module. Up to now we have judged LLMs by what goes in and what comes out. Interpretability asks \emph{why} a model produces a given output, by looking at its internal mechanisms: neurons, attention heads, layers and how they interact. The lecture sets out why this matters (safety and trust, accountability, debugging and model editing, scientific curiosity, regulation). It separates four terms that are often confused: transparency, explainability, causality and conceptual interpretability. It explains why LLMs are especially hard to interpret and traces the field from CNN visualisation to sparse autoencoders. It then organises methods into \textbf{local} explanations (feature attribution, attention, examples, natural-language rationales) and \textbf{global} explanations (probing, neuron and concept analysis, mechanistic interpretability). The second half introduces the vocabulary of mechanistic interpretability (representation, feature, concept, neuron, residual stream, circuit, linear representation, superposition, polysemanticity) and ends with \textbf{sparse autoencoders} as a lens for pulling features apart.
+\end{BFoverview}
+
+\begin{objectivesbox}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item State the main motivations for interpreting LLMs, including model editing and regulatory accountability.
+\item Distinguish transparency, explainability, causality and conceptual interpretability.
+\item Explain why scale, superposition, depth and in-context learning make LLMs hard to interpret.
+\item Classify methods as local or global and give examples of each.
+\item Describe classification-based probing and explain why it shows correlation, not causation.
+\item Define representation, feature, concept, neuron, residual stream and circuit.
+\item Explain the linear representation hypothesis, superposition and polysemanticity.
+\item Write down the sparse autoencoder objective and explain how its decoder yields a feature dictionary with interpretability scores.
+\end{itemize}
+\end{objectivesbox}
+
+%%VIDEOBOX%%
+
+\section{Welcome to Interpretability}
+The last module of the course has three to four lectures on interpretability. It is often ignored: we usually look only at inputs and outputs and try to improve accuracy. The previous modules covered privacy, security, bias and fairness, and watermarking. Interpretability is another branch of responsible AI. It tries to understand how a model actually works internally: what a \emph{neuron} in an LLM is (itself a debated question), how neurons interact for a specific task, and how to interpret that interaction. By the end of the module, we should be able to explain how a model works using the techniques discussed.
+
+\section{Beyond Input--Output Behaviour}
+LLMs are characterised almost entirely by input--output behaviour. We feed an input, check the output, and then try to understand why the model produced it. We ask \emph{what} LLMs do, but rarely \emph{why}. Despite all the performance improvements, LLMs remain black boxes, and we can benefit from a deeper understanding of their internal mechanisms. This matters for black-box models, but also for white-box ones: open weights are available, yet the models are so large in layers and depth that we still cannot say why they work. Most techniques in this module need white-box access; a few also work for black-box models.
+
+\section{Safety, Trust and Accountability}
+The first motivation is \textbf{safety and trust}. If we understand a model's behaviour, we should be able to detect deception, explain why the model hallucinates, and anticipate when and how it will be misused. The second is \textbf{accountability}: understanding why a model produced harmful behaviour. In a black-box setting, for example, one finds a jailbreak prompt that makes the model produce a harmful response, then asks why that prompt worked.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.82\linewidth]{FIGDIR/info_interp.jpg}
+\caption[Opening the black box]{\textbf{Opening the black box}: local methods explain a single output; global methods ask what the model has learned. Interpretability aims at causal, not merely correlational, understanding.}\label{fig:23-info}
+\end{figure}
+
+\section{Debugging and Model Editing}
+The third motivation is \textbf{debugging and model editing}: fixing specific failure modes without retraining. Knowledge is usually modelled as a tuple: a subject, an object and the relation between them. Suppose we identify, after the fact, the neurons that store ``Paris'' for the fact ``Paris is the capital of France''. If the capital changed, we could locate those neurons and replace the stored object instead of retraining. This happens regularly in temporal domains. Today Donald Trump is president of the US; in three or four years he may not be. Usually we would update the model with more gradient descent. If we knew which neurons held the fact, we could edit them directly.
+
+\section{Scientific Curiosity and Governance}
+Methods such as ROME and GRACE perform this kind of editing, and model editing also counts as interpretability. The fourth motivation is \textbf{scientific curiosity}: reverse-engineering how the model learns and when representations emerge. Interpretability results are tied to model size. Findings for a 1-billion-parameter model may not hold for a 30-billion- or 1-trillion-parameter model, so we must also ask how emergent representations relate to interpretability. Finally, \textbf{regulation and governance} require it. As discussed in the first lecture, the EU AI Act asks for auditing and accountability. If you deploy a model, you should be able to explain its behaviour and answer for it (Table~\ref{tab:23-motiv}).
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.27\linewidth}p{0.63\linewidth}@{}}
+\toprule
+\textbf{Motivation} & \textbf{What interpretability offers}\\
+\midrule
+Safety \& trust & Detect deception, explain hallucination, anticipate misuse\\
+Accountability & Understand why a model produced harmful or biased output\\
+Debugging \& editing & Fix specific failure modes without retraining (ROME, GRACE)\\
+Scientific curiosity & Reverse-engineer how models learn; study emergent representations\\
+Regulation \& governance & Meet audit and transparency requirements (EU AI Act)\\
+\bottomrule
+\end{tabular}
+\caption{Key motivations for interpretability (slide at \vlink{185}{03:05}).}\label{tab:23-motiv}
+\end{table}
+
+\section{Transparency}
+Four terms come up in every discussion of interpretability and are often used interchangeably, though they mean different things (Table~\ref{tab:23-terms}). \textbf{Transparency} is about understanding the mechanism: opening the hood and seeing how each part contributes. For an LLM this is far harder than for a decision tree or a logistic regression.
+
+\section{Explainability Is Not Interpretability}
+\textbf{Explainability} means justifying an output with a human-friendly explanation. A model produces something; we ask why, and it gives reasons in plain language. Such explanations often leave out the factors that actually drove the output. If a bias in the data caused the output, the model may not be allowed to explain itself in terms of that bias, so the bias is left out of the explanation. Explainability is often trained separately: we give the model pairs of inputs and explanations and it learns how humans explain such inputs. That is not interpretability. Interpretability is about the model's internal properties and behaviour, while explainability is aimed at an audience.
+
+\begin{definitionbox}{Interpretability versus explainability}
+\textbf{Explainability} produces a plausible, human-friendly justification of an output, often from a separately trained model, and need not reflect the computation that actually happened. \textbf{Interpretability} studies the model's internal components and their causal role in producing the output.
+\end{definitionbox}
+
+\section{Causality}
+\textbf{Causality} is about finding which components \emph{cause} a behaviour rather than merely correlate with it. We often observe a correlation and mistakenly call it causation. Interpretability is about causation, not correlation, and the lecture returns to this distinction when it discusses probing.
+
+\section{Conceptual Interpretability}
+\textbf{Conceptual interpretability} is about how human concepts (negation, gender, sentiment, part of speech, anything) are encoded in an LLM. We assume neurons encode concepts. An LLM may seem to have an enormous number of neurons, but there are still fewer neurons than there are concepts one can think of, so a single neuron must encode several concepts. This leads to the ideas of monosemantic and polysemantic neurons later in the chapter.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.24\linewidth}p{0.66\linewidth}@{}}
+\toprule
+\textbf{Term} & \textbf{Meaning}\\
+\midrule
+Transparency & Understanding the mechanism: how each part contributes\\
+Explainability & A human-friendly justification of an output; audience-oriented and may be unfaithful\\
+Causality & Which components \emph{cause} a behaviour, as opposed to correlating with it\\
+Conceptual & How human concepts (negation, gender, sentiment, POS) are encoded in neurons\\
+\bottomrule
+\end{tabular}
+\caption{Four terms often used interchangeably (slide at \vlink{432}{07:12}).}\label{tab:23-terms}
+\end{table}
+
+\section{Why LLMs Are Hard to Interpret}
+Five things make large language models especially hard (slide at \vlink{830}{13:50}). \textbf{Scale}: models have 175B+ parameters, and a single attention head may encode thousands of sub-features; results for a 1-billion model may not carry over to a 1-trillion one. \textbf{Distributed representations}: no single neuron corresponds to a single concept. This is \emph{superposition}, and very few LLM neurons encode just one concept. \textbf{Depth and composition}: 100+ layers make causal attribution hard. \textbf{Emergent behaviour}: new capabilities appear unpredictably with scale, so interpretability research must take depth, composition and emergence into account.
+
+\section{Dynamic Context Usage}
+The fifth difficulty is \textbf{in-context learning}. No weights are updated: you write one prompt and the model responds one way, you write another and it responds differently, with the same weights. So the weights are not the full story of a model. Something beyond them is responsible for the change, and interpretability must account for it.
+
+\section{A Timeline: Visualising CNNs}
+Interpretability research started with CNNs, around the time of AlexNet and ResNet (Figure~\ref{fig:23-timeline}). Zeiler and Fergus (2014) showed with deconvolutional networks that early layers detect edges and textures and later layers detect object parts. These methods were post hoc: take the output, then work backwards. Olah et al.\ (2015--16) developed feature visualisation and neuron interpretability on Distill.pub. The focus of this era was ``seeing what neurons see''.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[x=1.1cm,y=1cm,font=\scriptsize]
+\draw[very thick,BFgray] (0,0) -- (12.2,0);
+\foreach \yr in {0,...,12}{\draw[BFgray] (\yr,-0.08)--(\yr,0.08);}
+\foreach \yr in {0,2,...,12}{\pgfmathtruncatemacro{\yy}{\yr+2013}\node[below,BFgray] at (\yr,-0.1) {\yy};}
+\fill[BFnavy!15] (0,0.25) rectangle (3,1.55); \node[align=center,text width=2.9cm,BFnavy] at (1.5,0.9) {\textbf{CNN visualisation}\\Zeiler \& Fergus; Olah};
+\fill[BFteal!15] (5,0.25) rectangle (7,1.55); \node[align=center,text width=2.0cm,BFteal!70!black] at (6,0.9) {\textbf{Linguistic probing}\\Tenney; Hewitt \& Manning};
+\fill[BFamber!20] (7,-0.7) rectangle (9,-2.0); \node[align=center,text width=2.0cm,BFamber!70!black] at (8,-1.35) {\textbf{Mechanistic}\\circuits, induction heads, IOI};
+\fill[BFviolet!15] (10,0.25) rectangle (11.95,1.55); \node[align=center,text width=1.95cm,BFviolet] at (11,0.9) {\textbf{Sparse features}\\SAEs: neurons $\to$ features};
+\fill[BFred!12] (9.6,-0.7) rectangle (12.2,-2.0); \node[align=center,text width=2.7cm,BFred] at (10.9,-1.35) {\textbf{Causal, editable, automated}\\ROME, steering; AI interpreting AI};
+\end{tikzpicture}
+\caption[Interpretability timeline]{\textbf{Interpretability timeline} as presented in the lecture (after the slide at \vlink{1140}{19:00}).}\label{fig:23-timeline}
+\end{figure}
+
+\section{LIME, SHAP and BERTology}
+Five or six years ago, interpretability meant two methods, \textbf{LIME} and \textbf{SHAP}, used mostly to understand CNN predictions. The lecture classes them as explainability methods, not interpretability methods. After BERT, Tenney et al.\ (2019) showed that BERT's layers mirror the classical NLP pipeline: lower layers handle syntax, higher layers semantics, and particular layers correspond to tasks such as POS tagging. Alain and Bengio (2017) introduced linear probes for representations, Hewitt and Manning (2019) studied syntax geometry in embeddings, and Clark et al.\ (2019) showed that attention heads learn linguistic roles. The focus was on what information is encoded.
+
+\section{Is Attention Explanation?}
+At that time the de facto view was that attention is explanation: inspect the attention heads and weights and you learn how tokens interact. Three papers in quick succession argued over this, discussed below. Meanwhile a new approach emerged.
+
+\section{Transformer Circuits}
+Between 2020 and 2022, as Anthropic's Claude grew popular, Anthropic researchers introduced \textbf{transformer circuits} (Elhage et al., 2021). They viewed the transformer from a new angle, the \textbf{residual stream}, and separated out how each token is processed (Section~\ref{sec:23-resid} and the next chapter). Olsson et al.\ (2022) characterised induction heads, which underlie in-context copying. Nanda et al.\ (2022) explained \emph{grokking} on modular arithmetic through circuits. Wang et al.\ (2022) reverse-engineered the indirect-object-identification circuit in GPT-2. The focus shifted to \emph{how} transformers compute.
+
+\section{Sparse Features and Model Editing}
+In 2023--24, Anthropic introduced \textbf{sparse autoencoders} (SAEs) and showed that monosemantic features can be recovered: neurons are polysemantic, but the features inside a neuron can be disentangled. Nanda's TransformerLens provided tools for large-scale analysis. The field moved from neurons to \emph{features}, although what counts as a feature in an LLM remains vague. From 2023 to 2025, model-editing methods (ROME, GRACE) showed that knowledge can be updated and models controlled by intervention, and steering vectors (Zou et al., 2024) gave controllable behaviour. Most recently, LLMs are used to explain other LLMs: AI interpreting AI, supported by open resources such as SAEBench and Neuronpedia.
+
+\section{A Taxonomy: Local and Global}
+Explanations come in two scopes (Figure~\ref{fig:23-tax}, based on the survey ``Explainability for Large Language Models''). A \textbf{local explanation} treats the model as a function and explains a particular output: why did the model produce this output for this input? It depends on the task and data set. A \textbf{global explanation} asks what the model has learned in general, independent of any single input. It opens the model up to study internal representations and computation.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\small,
+  root/.style={draw=BFnavy,fill=BFnavy!10,rounded corners,align=center,minimum height=1cm,text width=1.9cm},
+  mid/.style={draw=#1,fill=#1!10,rounded corners,align=center,text width=2.9cm,minimum height=1.05cm},
+  leaf/.style={align=left,text width=3.4cm,font=\footnotesize}]
+\node[root] (r) at (0,0) {Explanation\\scopes};
+\node[mid=BFteal] (l) at (3.5,1.25) {\textbf{Local}\\\footnotesize why this output for this input?};
+\node[mid=BFamber] (g) at (3.5,-1.25) {\textbf{Global}\\\footnotesize what has the model learned?};
+\node[leaf] (ll) at (7.6,1.25) {$\bullet$ Feature attribution\\$\bullet$ Attention-based\\$\bullet$ Example-based\\$\bullet$ Natural-language explanation};
+\node[leaf] (gl) at (7.6,-1.25) {$\bullet$ Probing-based\\$\bullet$ Neuron activation analysis\\$\bullet$ Concept-based\\$\bullet$ Mechanistic interpretation};
+\draw[-{Stealth},thick,BFgray] (r.east) -- ++(0.35,0) |- (l.west);
+\draw[-{Stealth},thick,BFgray] (r.east) -- ++(0.35,0) |- (g.west);
+\draw[-{Stealth},thick,BFteal] (l.east) -- (ll.west);
+\draw[-{Stealth},thick,BFamber] (g.east) -- (gl.west);
+\end{tikzpicture}
+\caption[Taxonomy of explanation methods]{\textbf{Taxonomy of explanation methods}: local methods explain outputs; global methods open the model up (after the slide at \vlink{1160}{19:20}).}\label{fig:23-tax}
+\end{figure}
+
+\section{Fractured Interlingua}
+Global explanations ask how a model learned a concept. A common belief about multilingual models is the \emph{interlingua}: as you move up the layers, all languages converge to a shared representation. The lecturer's group found that this does not happen and called it a \textbf{fractured interlingua}. Multilingual models mostly do not grasp the essence of language. They grasp \emph{scripts}: change the script while keeping the concept the same, and the model responds differently. A paper published the year before reported \emph{language neurons} responsible for, say, Hindi or English, and the group argued that this notion is also not correct. Global methods include probing, mechanistic interpretability and the logit lens.
+
+\section{Local Explanations}
+Local explanation-based analysis explains why the model produced a specific output. It is output-centric and the most common approach in practice, especially when auditing a single decision. Local methods describe behaviour but do not necessarily reveal the internal reasoning. There are four families.
+
+\section{Feature Attribution}
+\textbf{Feature attribution} computes each input token's or feature's contribution to the output, assigning a relevance score $R(x_i)$ to each element of $\mathbf{x}=\{x_1,\dots,x_n\}$ for the output $f(\mathbf{x})$. \textbf{Perturbation-based} methods change the input and watch the output. Leave-one-out drops one feature at a time and checks whether accuracy changes. \textbf{Gradient-based} methods look at the partial derivative of the output with respect to each input dimension; integrated gradients are an example. Table~\ref{tab:23-attr} summarises the families.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.2\linewidth}p{0.45\linewidth}p{0.24\linewidth}@{}}
+\toprule
+\textbf{Family} & \textbf{Idea} & \textbf{Example}\\
+\midrule
+Perturbation & Perturb input features, observe the output & Leave-one-out\\
+Gradient & Partial derivatives of the output w.r.t.\ each input dimension & Integrated gradients\\
+Surrogate & A simpler, human-comprehensible model explains individual predictions & SHAP, LIME\\
+Decomposition & Break the relevance score into linear contributions from the input, layer-wise or end to end & LRP, Taylor-type decomposition\\
+\bottomrule
+\end{tabular}
+\caption{Feature-attribution families (slide at \vlink{1365}{22:45}).}\label{tab:23-attr}
+\end{table}
+
+\section{Surrogate Models: LIME and SHAP}
+LIME and SHAP are \textbf{surrogate-model} approaches. LIME fits a regression model as a surrogate and explains the deep network's behaviour through it. SHAP uses Shapley values from game theory: features are treated as players, and the payoff is distributed among them by their Shapley values. Both are post hoc.
+
+\section{Actionable Interpretability}
+A digression from EMNLP: many researchers feel that interpretability is ``over-subscribed but under-delivered''. A great deal of work is published, but little of it is actionable. Analysis of a model's outputs is sometimes presented as interpretability research when it is not. The advice to researchers is to aim for \textbf{actionable interpretability}. Once you have found a problem inside the model, ask how to fix it within the model and improve performance.
+
+\begin{lessonbox}{From insight to action}
+An interpretability finding is most valuable when it leads to an intervention: editing a fact, steering a feature, or removing a failure mode. Analysis that cannot be acted on is the weakest form of the work.
+\end{lessonbox}
+
+\section{Decomposition-Based Attribution}
+The fourth family decomposes the relevance score into linear contributions from the input, through PCA-style feature-space analysis, layer-wise relevance propagation (LRP) or Taylor-type decomposition. These methods are mostly used in classical ML and CNNs, not LLMs.
+
+\section{Attention-Based Methods}
+With transformers came attention-based analysis, which is now the default. If you propose a new interpretability technique, you are expected to show that attention-based analysis is not effective enough for your purpose. The main tool is visualisation: an attention heatmap with tokens on both axes, where each cell is the attention weight between two tokens and a higher value means more influence. Other variants are function-based (attribution scores from attention weights and gradients) and probing-based (classifiers on attention heads, or raising and lowering attention values and watching the effect).
+
+\section{The Attention Debate}
+Three papers argued over whether attention explains a model. Serrano and Smith (``Is Attention Interpretable?'') concluded that while attention noisily predicts the importance of input components, it is ``by no means a fail-safe indicator''. Jain and Wallace (``Attention is not Explanation'') found that standard attention modules ``do not provide meaningful explanations and should not be treated as though they do''. Wiegreffe and Pinter (``Attention is not not Explanation'') replied that even when adversarial attention distributions can be found, they fail simple diagnostics, so the earlier work ``does not disprove the usefulness of attention mechanisms for explainability''. While this debate continued, Anthropic proposed mechanistic interpretability.
+
+\section{Example-Based Explanations}
+Example-based explanations analyse how the output changes when the input changes, using training examples or in-context examples (Table~\ref{tab:23-example}). \textbf{Adversarial examples} take an adversarial view. One study found that prefixing a prompt with a short phrase made a model produce hateful content most of the time, for no apparent reason. Another approach starts from an example the model answers correctly, works in embedding space to find very similar examples that the model answers differently, and trains a surrogate (for example an MLP) on these positive and negative cases to explain the original model.
+
+\section{Counterfactual Explanations}
+\textbf{Counterfactual explanations} show what minimal change would flip the decision. For a declined loan: ``had your income been \$5{,}000 greater per year and your credit score been 30 points higher, your loan would have been approved.'' A related idea, \textbf{data influence}, measures how much each training example influences the model's predictions on test data.
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.22\linewidth}p{0.68\linewidth}@{}}
+\toprule
+\textbf{Type} & \textbf{Idea}\\
+\midrule
+Adversarial & Small, carefully crafted input changes alter the decision\\
+Counterfactual & The minimal change that would flip the decision (``\$5{,}000 more income, 30 points higher score'')\\
+Data influence & How much each training example influences predictions on test data\\
+\bottomrule
+\end{tabular}
+\caption{Example-based explanations (slide at \vlink{1945}{32:25}).}\label{tab:23-example}
+\end{table}
+
+\section{Natural-Language Explanations}
+The last local family is the \textbf{natural-language explanation}: train a model on inputs paired with human-written explanations, so that it explains its decisions in generated text for new inputs. These explanations add context and can improve downstream predictions, but this is explainability, not interpretability.
+
+\section{Faithfulness and Chain of Thought}
+The main caveat is \textbf{faithfulness}. A generated explanation is just another output of the model and need not reflect the computation that actually happened. Research on chain-of-thought faithfulness shows that models can give plausible rationales while leaving out the real reason, such as a bias in the prompt. Natural-language explanations are excellent for plausibility and for communicating with users, but weak as evidence about mechanism. That is why global and mechanistic methods are needed. The next lectures cover the residual stream and mechanistic interpretability, then sparse autoencoders in depth, then advanced topics.
+
+\begin{warningbox}{Plausible is not faithful}
+A fluent rationale, including a chain of thought, is an \emph{output}. It may omit the factor that actually drove the answer, so do not treat it as evidence of what the model computed.
+\end{warningbox}
+
+\section{Global Explanations}
+Global explanation-based analysis aims to show the latent structure of an LLM (its internal representations, circuits and conceptual organisation) rather than to explain a single output. It is independent of any specific output or task. The lecture covers three methods: \textbf{linear probing}, \textbf{SAE-based decomposition} (in depth in a later lecture) and the \textbf{logit lens}.
+
+\section{Classification-Based Probing}
+There are several kinds of probing; this is one. An LLM is a function $f:x\to y$ trained on $\mathcal{D}_o=\{(x^{(i)},y^{(i)})\}$. We pick one part of the model, such as a layer, an attention head or an activation, and ask whether it is responsible for some property. For an input such as ``the movie was horrible'', a decoder model produces some continuation $y_i$. We will not use $y_i$ at all.
+
+\section{What Is a Neuron?}
+What is a ``neuron'' in an LLM? Each layer has multi-head attention, a feed-forward MLP and residual connections. After attention, the heads are concatenated and projected by an output layer into a vector of size $d$ for each token. That vector is fed to the MLP, which outputs another vector. These vectors are \textbf{activation vectors}, and generally \textbf{each scalar element of an activation vector is called a neuron}. The term is used differently in different contexts; SAEs, for instance, have their own notion of neurons.
+
+\begin{definitionbox}{Neuron (in an LLM)}
+An activation vector is the per-token vector produced at a point in a layer (for example, the MLP output). Each scalar element of that vector is called a \textbf{neuron}.
+\end{definitionbox}
+
+\section{Building and Training a Probe}
+The same input can serve other tasks. ``The movie was horrible'' has negative sentiment, so it can be labelled for sentiment analysis. We collect examples with such metadata $z^{(i)}$, here the sentiment label. Let $f_l(x)$ be the activation for input $x$ at layer $l$. We build a probing dataset
+\begin{equation}
+\mathcal{D}_p=\{(f_l(x^{(i)}),\,z^{(i)})\}
+\end{equation}
+and train a classifier $g:f_l(x)\to z$ on it, then measure its performance $\mathrm{PERF}(g,\mathcal{D}_p)$ (Figure~\ref{fig:23-probe}). If the activations were noise, $g$ would not reach high accuracy. If $g$ does reach high accuracy, then layer $l$ \emph{encodes} sentiment. The same can be done for POS or any other property. In information-theoretic terms, training the probe estimates the mutual information between the representations and the property.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\small,
+  box/.style={draw=#1,fill=#1!10,rounded corners,minimum height=0.75cm,align=center}]
+\node (x) at (0,0) {$x^{(i)}$};
+\node[box=BFnavy,minimum width=1.6cm] (l1) at (2,0) {layers $<l$};
+\node[box=BFteal,minimum width=1.2cm] (ll) at (4.1,0) {layer $l$};
+\node[box=BFnavy,minimum width=1.6cm] (l2) at (6.2,0) {layers $>l$};
+\node (y) at (8.1,0) {$y^{(i)}$};
+\draw[-{Stealth}] (x)--(l1); \draw[-{Stealth}] (l1)--(ll); \draw[-{Stealth}] (ll)--(l2); \draw[-{Stealth}] (l2)--(y);
+\node[box=BFamber,minimum width=2.2cm] (g) at (4.1,-1.8) {probe $g$};
+\draw[-{Stealth},thick,BFamber] (ll) -- node[right,font=\footnotesize]{$f_l(x^{(i)})$} (g);
+\node (z) at (7.0,-1.8) {$\hat z^{(i)}$ vs.\ $z^{(i)}$};
+\draw[-{Stealth}] (g)--(z);
+\node[font=\footnotesize,BFgray,align=center] at (4.1,1.0) {LLM $f$ (frozen)};
+\draw[BFred,dashed,thick] (2.9,-0.95) -- (5.3,-0.95);
+\node[font=\footnotesize,BFred] at (1.4,-1.05) {disconnect};
+\end{tikzpicture}
+\caption[Classification-based probing]{\textbf{Classification-based probing}: a separate classifier $g$ reads layer-$l$ activations to predict a property $z$; the original output $y$ is never used (after the slide at \vlink{2380}{39:40}).}\label{fig:23-probe}
+\end{figure}
+
+\section{Correlation, Not Causation}
+Is probing correlation or causation? \textbf{Correlation.} The probe $g$ is a separate surrogate model and $f$ is the LLM, so there is a disconnect between them. Probing finds correlations between representations $f_l(x)$ and a property $z$, but it does not tell us whether the model actually \emph{uses} that property in its predictions. Correlations found this way do not indicate causality in the original model, so the lecture does not use probing to explain LLMs, although it remains one way to probe a model.
+
+\begin{notebox}{What probing can and cannot show}
+High probe accuracy shows that information about $z$ is \emph{decodable} from layer $l$. It does not show that the model \emph{relies} on it. Showing causation requires interventions on the model itself.
+\end{notebox}
+
+\section{Neuron and Concept-Level Explanations}
+Instead of examining the whole vector space, neuron analysis looks at individual dimensions (neurons) that matter for performance or are associated with linguistic properties. A \emph{feature} may be a subset of the activation vector, and which concept it encodes has to be discovered. \textbf{Concept-based} algorithms map inputs to a set of predefined concepts (gender, race, sentiment and so on) and measure an importance score for each concept in the model's predictions. Abstract concepts give explanations humans can understand, rather than low-level features.
+
+\section{LLMs Explaining LLMs}
+Today we often ask an LLM to interpret another LLM. Suppose one neuron, with values between 0 and 1, sits at 0.8--0.9 for a certain set of inputs and near 0.01 for all others. We give the inputs that trigger it to a powerful explainer such as GPT-4 and ask what they have in common. If the answer is ``all these tokens end in -ing'' (\emph{going}, \emph{running}), the neuron may represent that concept. For another neuron the answer might be ``these are all chemistry terms''.
+
+\section{Mechanistic Interpretability}
+\textbf{Mechanistic interpretability} is the field of reverse-engineering neural networks, from their learned weights down to human-interpretable algorithms. The analogy is reverse-engineering a compiled program from binary back to source code: if 001 appears often, perhaps it is the LOAD instruction. It also shows ways to steer model outputs.
+
+\section{Key Concepts}
+A \textbf{representation} is a vector: every token has one in a high-dimensional space. A \textbf{feature} is a property of the input that the model represents (a token in the prompt, a patch of an image); what the features are, we must discover. A \textbf{concept} is a human-meaningful abstraction such as negation, politeness, gender, ending in -ing, being a named entity, or starting with a capital letter. Millions of such concepts can be imagined, which is why most neurons are polysemantic (Table~\ref{tab:23-concepts}).
+
+\begin{table}[htbp]\centering\small
+\begin{tabular}{@{}p{0.22\linewidth}p{0.68\linewidth}@{}}
+\toprule
+\textbf{Concept} & \textbf{Definition}\\
+\midrule
+Representation & Every token $\to$ a vector in a high-dimensional space\\
+Feature & A property of the input the model represents, a direction or subspace in activation space\\
+Concept & A human-meaningful abstraction (negation, politeness, gender)\\
+Neuron & A single scalar output in a layer (the result of a linear map plus nonlinearity)\\
+Residual stream & The per-token channel running through all layers: $\mathbf{x}_{l+1}=\mathbf{x}_l+\mathrm{Attn}(\mathbf{x}_l)+\mathrm{MLP}(\cdot)$\\
+Circuit & A causal subgraph of neurons, heads or layers that implements a computation\\
+\bottomrule
+\end{tabular}
+\caption{Key concepts of mechanistic interpretability (slide at \vlink{2970}{49:30}).}\label{tab:23-concepts}
+\end{table}
+
+\section{The Residual Stream}\label{sec:23-resid}
+We usually picture a transformer layer processing a whole sequence. Instead, follow one token. Token $x_1$ enters the first layer, attends to the other tokens, and gets a new representation, which passes through the MLP. A residual connection then adds the input back. Each layer adds its contribution to a running vector without erasing what was there. This per-token channel is the \textbf{residual stream} (Figure~\ref{fig:23-resid}). There is one stream for each of $x_1$, $x_2$, $x_3$, \dots, and attention is what cuts across the streams, moving information between tokens. A transformer can therefore be seen as a set of residual streams, one per token, linked by attention. The next chapter develops this view.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\footnotesize,
+  blk/.style={draw=#1,fill=#1!12,rounded corners=2pt,minimum width=0.95cm,minimum height=0.5cm}]
+\foreach \i/\x in {1/0,2/2.6,3/5.2}{
+  \draw[very thick,BFnavy!60] (\x,-0.3) -- (\x,5.0);
+  \node[below] at (\x,-0.3) {$x_\i$};
+  \node[blk=BFteal] (a\i) at (\x+0.9,1.2) {Attn};
+  \node[blk=BFamber] (m\i) at (\x+0.9,3.2) {MLP};
+  \draw[-{Stealth}] (\x,0.7) -| (a\i.south); \draw[-{Stealth}] (a\i.north) |- (\x,1.85);
+  \node[circle,draw,inner sep=0.5pt,fill=white] at (\x,1.85) {\tiny$+$};
+  \draw[-{Stealth}] (\x,2.6) -| (m\i.south); \draw[-{Stealth}] (m\i.north) |- (\x,3.85);
+  \node[circle,draw,inner sep=0.5pt,fill=white] at (\x,3.85) {\tiny$+$};
+}
+\draw[BFviolet,thick,dashed,-{Stealth}] (a1.east) -- (a2.west);
+\draw[BFviolet,thick,dashed,-{Stealth}] (a2.east) -- (a3.west);
+\node[BFviolet,align=left,anchor=west] at (6.5,1.2) {attention moves\\information\\across streams};
+\node[BFnavy,anchor=west] at (6.4,4.6) {residual stream};
+\end{tikzpicture}
+\caption[The residual-stream view]{\textbf{The residual-stream view}: each token has its own stream; attention and MLP blocks read from it and add their output back, and attention links the streams (after the explanation at \vlink{2751}{45:51}).}\label{fig:23-resid}
+\end{figure}
+
+\section{Circuits}
+A \textbf{circuit} is a subgraph of neurons, heads and layers that together implement a specific computation. When tokens pass through a transformer, some neurons activate, some layers operate on the tokens, and some attention heads fire. Treat these units (neurons, layers or heads, depending on the level of analysis) as nodes, and the connections between them as edges. The resulting graph is a circuit. Discovering circuits is hard and is covered later.
+
+\section{The Linear Representation Hypothesis}
+The \textbf{linear representation hypothesis} says that features of the input are represented as \emph{directions} in activation space, and that an activation is roughly a sum of feature directions, each scaled by how strongly that feature is present:
+\begin{equation}
+\mathbf{a}\approx\sum_k w_k\,\mathbf{f}_k,\label{eq:23-lin}
+\end{equation}
+for example $0.2\,\mathbf{f}_1+0.3\,\mathbf{f}_2+\cdots$. The directions $\mathbf{f}_k$ have the same dimension as $\mathbf{a}$, and what each encodes has to be explained afterwards. \textbf{Decomposability} adds that a network can be described in terms of independently understandable features. Linearity is what allows features to be added or subtracted to change the output, as in the familiar $\textit{king}-\textit{man}+\textit{woman}\approx\textit{queen}$. To reverse-engineer a network we need decomposability and a way to access the features: in a linear representation, identifying features means finding which directions in activation space correspond to which independent features.
+
+\section{Superposition}
+\textbf{Superposition} follows from linear representation: a network can represent more features than it has dimensions, so the features are superimposed within it. This pushes features away from individual neurons. In the lecture's example, feature $F_1$ is ``the sentence is a question'' and $F_2$ is ``the subject is plural''. Neuron $N_1=0.7F_1+0.3F_2$ and neuron $N_2=-0.4F_1+0.8F_2$ (Figure~\ref{fig:23-super}). Neither neuron corresponds to one feature.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[scale=2.6,font=\footnotesize]
+\draw[-{Stealth},BFgray] (-0.65,0)--(1.0,0) node[right]{$F_1$ (question)};
+\draw[-{Stealth},BFgray] (0,-0.1)--(0,1.0) node[above]{$F_2$ (plural subject)};
+\foreach \t in {-0.4,0.4,0.8}{\draw[BFgray!60] (\t,-0.02)--(\t,0.02); \node[below,BFgray] at (\t,-0.02) {\t};}
+\draw[BFgray!60] (-0.02,0.3)--(0.02,0.3) node[left,BFgray,xshift=-2pt]{0.3};
+\draw[BFgray!60] (-0.02,0.8)--(0.02,0.8);
+\draw[-{Stealth},very thick,BFteal] (0,0)--(0.7,0.3) node[right]{$N_1=(0.7,\,0.3)$};
+\draw[-{Stealth},very thick,BFamber] (0,0)--(-0.4,0.8) node[above left]{$N_2=(-0.4,\,0.8)$};
+\draw[dashed,BFteal!60] (0.7,0)--(0.7,0.3); \draw[dashed,BFamber!70] (-0.4,0)--(-0.4,0.8)--(0,0.8);
+\end{tikzpicture}
+\caption[Neurons as mixtures of features]{\textbf{Neurons as mixtures of features}: the lecture's superposition example, with each neuron's weights on the two features (example at \vlink{3151}{52:31}).}\label{fig:23-super}
+\end{figure}
+
+\section{Polysemanticity}
+\textbf{Polysemanticity} is the pigeonhole principle from automata theory: there are more concepts than neurons, so some neurons must represent several concepts. Some neurons respond to unrelated mixtures of inputs (\emph{polysemantic}); a neuron that corresponds to a single feature is \emph{monosemantic}. Because of superposition and polysemanticity, the goal becomes to \textbf{disentangle} features.
+
+\section{From Autoencoders to Sparse Autoencoders}
+A normal autoencoder has the same input and output and a condensed intermediate representation. It compresses the feature space, which helps with the curse of dimensionality. A \textbf{sparse autoencoder} does the opposite. Its input is an activation vector, in which many features are mixed together. Its target output is the same vector, but its hidden layer is \emph{larger} than the input, and it is designed so that most hidden elements are zero. With most entries zero, the few non-zero, high-magnitude entries can be analysed effectively. An SAE is a module you can attach to any part of a network you want to interpret, such as an MLP output or an attention vector, to expand its representation. It works like a lens, or, in the lecturer's self-confessedly bad analogy, like a tool that separates the ingredients of a tasty soup.
+
+\section{The SAE Architecture}
+The SAE has two matrices (Figure~\ref{fig:23-sae}): the \textbf{encoder} $W_E$ projects the activation vector to a higher dimension, and a ReLU (or GeLU) zeroes the negative values, producing sparse SAE activations. The \textbf{decoder} $W_D$ then reconstructs the input:
+\begin{align}
+\mathbf{h}&=f_{\mathrm{enc}}(\mathbf{a})=\mathrm{ReLU}(W_E\mathbf{a}+\mathbf{b}_E),\label{eq:23-enc}\\
+\hat{\mathbf{a}}&=f_{\mathrm{dec}}(\mathbf{h})=W_D\mathbf{h}+\mathbf{b}_D.\label{eq:23-dec}
+\end{align}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.92\linewidth]{FIGDIR/slide_3550.jpg}
+\caption[Sparse autoencoder]{\textbf{Sparse autoencoder}: the encoder expands the activation, ReLU makes it sparse, and the decoder reconstructs it; the decoder's rows/columns form a feature dictionary. (Lecture slide at \vlink{3550}{59:10}.)}\label{fig:23-sae}
+\end{figure}
+
+\section{The SAE Loss}
+Training minimises a reconstruction loss plus a sparsity loss:
+\begin{equation}
+\mathcal{L}=\|\mathbf{a}-\hat{\mathbf{a}}\|_2^2+\lambda\,\|\mathbf{h}\|_1.\label{eq:23-loss}
+\end{equation}
+The first term makes the output match the input. The $L_1$ regulariser enforces sparsity, because the norm of $\mathbf{h}$ can only be kept small if most of its entries are zero.
+
+\begin{eqbox}{Sparse autoencoder}
+$\mathbf{h}=\mathrm{ReLU}(W_E\mathbf{a}+\mathbf{b}_E)$,\quad $\hat{\mathbf{a}}=W_D\mathbf{h}+\mathbf{b}_D$,\quad $\mathcal{L}=\|\mathbf{a}-\hat{\mathbf{a}}\|_2^2+\lambda\|\mathbf{h}\|_1$.
+\end{eqbox}
+
+\section{The Decoder as a Feature Dictionary}
+The decoder matrix can be read as a \textbf{feature dictionary}. Each of its rows or columns (the orientation does not matter) connects one hidden unit to every output element. In SAE terms these hidden units are the neurons, and each is a feature, labelled k-0001, k-0002 and so on (Figure~\ref{fig:23-dict}). To analyse a transformer block, you attach the SAE there: the activation vector goes in, the encoder produces the sparse code, and the decoder reconstructs the activation. The assumption is that each learnt decoder column corresponds to an interpretable feature, so together the columns form a dictionary. The goal is twofold: find each feature's \emph{meaning}, and give it an \emph{interpretability score}. Only the decoder can explain the features. Its input is the disentangled code and its output the entangled activation, whereas the encoder only does the disentangling.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.92\linewidth]{FIGDIR/slide_3670.jpg}
+\caption[From activations to a feature dictionary]{\textbf{From activations to a feature dictionary}: sample activations from a language model, learn an SAE, and interpret its dictionary features (Cunningham et al., ``Sparse Autoencoders Find Highly Interpretable Features in Language Models''). (Lecture slide at \vlink{3670}{61:10}.)}\label{fig:23-dict}
+\end{figure}
+
+\section{Step 1: Top-Activating Examples}
+To build the dictionary for an already-trained SAE, first find what turns each feature on. Run a large text corpus through the language model, and at every token pass the activation through the SAE. For the latent of interest, say k-0001, collect the text snippets where it fires hardest: the top-activating examples.
+
+\section{Step 2: An Explainer Labels the Feature}
+Next, show these snippets, with their activation values, to a strong LLM, the \textbf{explainer} (e.g.\ GPT-4), and ask what they have in common. Activations of 9 on ``jumping'' and 8 on ``walking'' but 0 on ``the'' and ``cat'' lead to the label ``words ending in -ing''. This is actionable. If a set of features is responsible for chemistry or French, and your task is about chemistry, you can \textbf{steer} those activations upward and see the effect on accuracy, because the model gives those features more weight.
+
+\section{Step 3: Simulate and Score}
+Does the label really describe the feature? Give only the label to a second LLM, the \textbf{simulator}, together with new text it has not seen. For each token, the simulator predicts how strongly the feature should fire from the label alone: ``words ending in -ing'' means high on \emph{jumping} and zero on \emph{table}. Compare those predictions with the feature's real activations on the same text. The \textbf{interpretability score} is the correlation between predicted and real activations. Close to 1, the label predicts the feature well; close to 0, it explains almost nothing. On the slide, ``words ending in -ing'' scores 0.56 and ``chemistry terms'' 0.38 (Figure~\ref{fig:23-score}).
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=0.8\linewidth,height=3.6cm,xmin=0,xmax=1,bar width=10pt,bar shift=0pt,
+  ytick={1,2},yticklabels={{k-2048: chemistry terms},{k-0001: words ending in ``ing''}},
+  xlabel={interpretability score (correlation)},nodes near coords,nodes near coords align={horizontal},
+  enlarge y limits=0.5,tick label style={font=\footnotesize},label style={font=\footnotesize},every node near coord/.append style={font=\footnotesize}]
+\addplot[fill=BFteal!70,draw=BFteal] coordinates {(0.38,1) (0.56,2)};
+\end{axis}
+\end{tikzpicture}
+\caption[Interpretability scores of two features]{\textbf{Interpretability scores of two features} in the feature dictionary shown on the slide at \vlink{3670}{61:10}; 1 would mean the label predicts the feature perfectly.}\label{fig:23-score}
+\end{figure}
+
+\section{Monosemantic French Neurons}
+Gurnee et al.\ (``Finding Neurons in a Haystack: Case Studies with Sparse Probing'') examined individual neurons (Figure~\ref{fig:23-haystack}). The $x$-axis is a neuron's \emph{pre-activation}, its value before the ReLU or GeLU, which would zero the negatives. The $y$-axis is the empirical distribution. For a monosemantic French neuron, tokens in French have positive pre-activations and other tokens negative ones. After the ReLU only the French tokens remain, so this neuron is responsible for French.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{FIGDIR/slide_4200.jpg}
+\caption[Finding neurons in a haystack]{\textbf{Finding neurons in a haystack}: (a) a monosemantic French neuron, (b) a polysemantic neuron firing on six unrelated $n$-grams, (c) superposition is strongest in early layers across Pythia models (Gurnee et al., 2023, arXiv:2305.01610). (Lecture slide at \vlink{4200}{70:00}.)}\label{fig:23-haystack}
+\end{figure}
+
+\section{Polysemantic $n$-gram Neurons}
+There are also polysemantic neurons. One neuron fires on six unrelated bigrams whose second tokens are \emph{gate}, \emph{factors}, \emph{ograms}, \emph{District}, \emph{vard} and \emph{vision}, but only in specific combinations: \emph{research gate}, \emph{prime factors}, \emph{nanograms}, \emph{United States District}, \emph{Harvard} and \emph{Eurovision}. With other first tokens (another ``\dots gate'', ``Lorentz factors'') its pre-activation stays low. The box plots show how strongly it is triggered in each case.
+
+\section{Superposition Across Layers}
+The study also found many polysemantic neurons in early layers. As you go up, polysemantic neurons decrease and monosemantic ones increase. Across Pythia models from 160M to 6.9B parameters, with depth normalised to $[0,1]$, the normalised median of $\|W_{in}\|_2\,\|b_{in}\|$ is negative (polysemantic) in early layers and then rises. The critical findings were: LLM neurons contain a tremendous amount of interpretable structure, but drawing rigorous conclusions needs care and follow-up analysis; the first 25\% of fully connected layers use substantially more superposition than the rest; and representation sparsity increases on average with model size.
+
+\section{Where to Attach an SAE}
+An SAE is a lens that can zoom in on any part of a network. So far it was attached after the MLP, but it can go before attention or at any layer. \textbf{Per-layer SAEs} train a different SAE for each layer, the standard approach. A \textbf{shared SAE} uses a single SAE across layers, since input and output only need to share a space.
+
+\section{Crosscoders and Residual-Stream SAEs}
+A \textbf{crosscoder} reads representations from several layers, concatenates them, and produces layer-specific outputs. Since its input and output differ, it is not exactly an autoencoder, hence the name. This lets it resolve cross-layer superposition and track features through the residual stream. Sparse coders can also predict the residual stream itself, or the outputs of MLPs or attention before they are added to the residual stream. The next lecture continues with transcoders, the logit lens, Patchscopes, activation patching, circuits and steering, and then the residual-stream view of the transformer.
+
+\begin{notebox}{Notes on sources}
+\begin{itemize}[leftmargin=1.2em]
+\item The lecturer dates the three attention papers to 2020--21 and calls the third ``Attention is not explanation''. They appeared in 2019, and the third is Wiegreffe and Pinter's ``Attention is not \emph{not} Explanation''.
+\item The timeline in Figure~\ref{fig:23-timeline} follows the slide. Some attributions there are loose: the IOI circuit (Wang et al., 2022) came from Redwood Research, and LLM-written feature labels are usually credited to Bills et al.\ (OpenAI, 2023).
+\item The transcript renders \emph{logit lens} as ``logic lens'' and \emph{superposition} as ``super imposed''; standard terms are used here.
+\end{itemize}
+\end{notebox}
+
+\begin{casestudy}{Editing a fact}
+A deployed assistant still answers that the previous office-holder is president. Retraining is expensive. With interpretability, you first locate the MLP neurons that store the (subject, relation, object) tuple, then edit them, as ROME does, and finally check that related facts are unchanged. Interpretability turns a retraining problem into a targeted repair.
+\end{casestudy}
+
+\begin{lessonbox}{Lecture takeaway: understand the why}
+Explanations aimed at an audience can be plausible yet unfaithful, and probes show only correlation. Mechanistic interpretability, with features as directions and sparse autoencoders as a lens, tries to show what the model actually computes, and why.
+\end{lessonbox}
+
+\section*{Questions and Answers}
+\begin{qabox}{Why is LIME not an interpretability method in this lecture's sense?}
+It fits an external surrogate to explain an output, without looking at the model's internal mechanisms, so it is explainability.
+\end{qabox}
+\begin{qabox}{Why is a probe's accuracy only correlational evidence?}
+The probe is a separate model reading the activations. It shows that information is present, not that the LLM uses it.
+\end{qabox}
+\begin{qabox}{Why make the SAE's hidden layer larger than its input?}
+Because there are more features than dimensions (superposition). Expanding the representation with a sparsity penalty gives each feature its own mostly-inactive unit.
+\end{qabox}
+\begin{qabox}{Why use a separate simulator to score a label?}
+The explainer's label may be plausible yet wrong. Predicting activations from the label alone on new text, and correlating them with the real activations, tests whether the label actually captures the feature.
+\end{qabox}
+
+\section*{Key Takeaways}
+\begin{itemize}
+\item Interpretability asks \emph{why} an LLM produces an output, for safety, accountability, editing, science and regulation.
+\item Explainability (human-friendly rationales) is not interpretability (internal, causal mechanisms).
+\item Scale (175B+ parameters), superposition, depth (100+ layers), emergence and in-context learning make LLMs hard to interpret.
+\item Local methods: feature attribution, attention, examples, natural-language explanations. Global methods: probing, neuron and concept analysis, mechanistic interpretability.
+\item A neuron is a scalar element of an activation vector; features are directions; most neurons are polysemantic.
+\item SAE: $\mathbf{h}=\mathrm{ReLU}(W_E\mathbf{a}+\mathbf{b}_E)$, $\hat{\mathbf{a}}=W_D\mathbf{h}+\mathbf{b}_D$, loss $\|\mathbf{a}-\hat{\mathbf{a}}\|_2^2+\lambda\|\mathbf{h}\|_1$; the decoder is a feature dictionary scored by explainer/simulator correlation.
+\end{itemize}
+
+\begin{goldenrules}
+\begin{itemize}[leftmargin=1.2em]
+\item Ask why, not just what.
+\item A rationale is an output, not a mechanism.
+\item Probes find correlation; interventions find causation.
+\item Features are directions; neurons are mixtures.
+\item Make interpretability actionable.
+\end{itemize}
+\end{goldenrules}
+
+\section*{Exercises}
+\begin{enumerate}
+\item Using the superposition example, compute the activations of $N_1$ and $N_2$ for an input with $F_1=1$ (a question) and $F_2=0$, then for $F_1=1$, $F_2=1$.
+\item An SAE has input dimension 512 and hidden dimension 4096. What are the shapes of $W_E$ and $W_D$?
+\item For $\mathbf{a}=(1,0)$, $\hat{\mathbf{a}}=(0.9,0.1)$, $\mathbf{h}=(0,0.5,0,0.3)$ and $\lambda=0.1$, compute $\mathcal{L}$.
+\item Classify each method as local or global: integrated gradients; a sentiment probe on layer 12; an SAE feature dictionary; a counterfactual for a loan decision.
+\item A simulator's predicted activations correlate with real activations at 0.05. What does this say about the feature's label?
+\end{enumerate}
+\subsection*{Solutions}
+\begin{enumerate}
+\item $N_1=0.7$, $N_2=-0.4$; then $N_1=0.7+0.3=1.0$, $N_2=-0.4+0.8=0.4$.
+\item $W_E$: $4096\times512$; $W_D$: $512\times4096$.
+\item $\|\mathbf{a}-\hat{\mathbf{a}}\|_2^2=0.01+0.01=0.02$; $\lambda\|\mathbf{h}\|_1=0.1\times0.8=0.08$; $\mathcal{L}=0.10$.
+\item Local; global; global; local.
+\item The label explains almost nothing about when the feature fires; it should be revised or the feature treated as uninterpreted.
+\end{enumerate}

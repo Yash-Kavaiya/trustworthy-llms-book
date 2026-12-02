@@ -1,0 +1,53 @@
+name: Build PDF
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: texlive/texlive:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile book (pdflatex x3)
+        working-directory: book
+        run: |
+          for i in 1 2 3; do
+            pdflatex -interaction=nonstopmode -halt-on-error Trustworthy-LLMs-The-Complete-Course.tex > build-pass-$i.txt 2>&1 || { tail -n 80 build-pass-$i.txt; exit 1; }
+            echo "pass $i ok"
+          done
+          if grep -q "There were undefined references" build-pass-3.txt; then echo "undefined references"; exit 1; fi
+          mkdir -p ../dist
+          cp Trustworthy-LLMs-The-Complete-Course.pdf ../dist/Trustworthy-LLMs-The-Complete-Course.pdf
+          grep -E "Output written" build-pass-3.txt || true
+
+      - name: Upload PDF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Trustworthy-LLMs-The-Complete-Course
+          path: dist/Trustworthy-LLMs-The-Complete-Course.pdf
+          retention-days: 90
+
+      - name: Publish release (main = rolling "latest", tags = versioned)
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Latest build' }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          make_latest: true
+          target_commitish: ${{ github.sha }}
+          files: |
+            dist/Trustworthy-LLMs-The-Complete-Course.pdf
+            cover.png
+          body: |
+            Trustworthy LLMs — The Complete Course, by Yash Kavaiya.
+            Built automatically from `${{ github.sha }}` by GitHub Actions (pdflatex x3).
